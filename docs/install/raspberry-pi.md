@@ -71,10 +71,11 @@ The Chatter card is Raspberry Pi OS Lite (32-bit) with Docker and Chatter on it.
    :::
 4. Put the card in the Pi, and connect the power.
 5. Wait about 10 minutes. At the first start, the Pi loads Chatter from the card. Later starts are faster.
-6. Open `http://chatter.local:3001`. Did you give the Pi another hostname in step 3? Then put that name in place of `chatter`, for example `http://shop-pi.local:3001`.
+6. Open `http://chatter.local`. Did you give the Pi another hostname in step 3? Then put that name in place of `chatter`, for example `http://shop-pi.local`.
 
    ::: info If the page does not open:
-   - Use `http://<the Pi's IP address>:3001`. Your router's device list shows the IP address.
+   - Use `http://<the Pi's IP address>`. Your router's device list shows the IP address.
+   - Your card is from an older version? Add `:3001` to the address, for example `http://chatter.local:3001`. See [Port 80 and port 3001](#port-80-and-port-3001).
    - Chrome on a Mac shows a blank page? Open `chrome://net-internals/#dns`, and click **Clear host cache**.
    :::
 7. Do the steps in [Get started](../guide/get-started.md).
@@ -87,6 +88,22 @@ On the Pi, Chatter is in `/opt/chatter`, and `chatter.service` starts it. To see
 For a `docker` command in these docs, first run `cd /opt/chatter`, and put `sudo` before `docker`.
 
 To update Chatter on the Pi, see [Update Chatter](../guide/update.md).
+
+### Port 80 and port 3001
+
+The Pi card opens Chatter on two ports: port 80 and port 3001. Port 80 is the usual port of a web page, so the address needs no port number, for example `http://chatter.local`. The address with `:3001` also works, for example `http://chatter.local:3001`. So old bookmarks and older Chatter apps still work.
+
+The file `/opt/chatter/docker-compose.override.yml` on the card opens port 80. An update does not change this file (see [Security](../security.md#updates-on-the-pi-card)). So a card from an older version opens only port 3001, also after an update. To open port 80 on an older card, do one of these:
+
+- Put a new card image on the card. Make a backup first (see [Update Chatter](../guide/update.md#back-up)).
+- Change the file by hand. On the Pi (over SSH, or with a keyboard), run `sudo nano /opt/chatter/docker-compose.override.yml`. Under the line `chatterbox:`, add these two lines, with the same spaces at the start:
+  ```yaml
+      ports:
+        - "80:3001"
+  ```
+  Save the file. Then run `cd /opt/chatter` and `sudo docker compose up -d`.
+
+Chatter on a computer (Docker) opens only port 3001. On a computer, another program often uses port 80.
 
 **Turn off Chatter:** on the Pi (over SSH, or with a keyboard), run `sudo shutdown -h now`. When the green light stops blinking, disconnect the power. A red light can stay on.
 Your data stays on the card, and Chatter starts again by itself when the Pi gets power.

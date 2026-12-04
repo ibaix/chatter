@@ -26,6 +26,8 @@ A reverse proxy is a server that takes the HTTPS requests from the browsers, and
      sudo iptables -I DOCKER-USER -i <LAN interface> -p tcp -m conntrack --ctorigdstport 3001 --ctdir ORIGINAL ! -s <proxy address> -j DROP
      ```
 
+   On the Pi card, Chatter also has port 80. So add each `DOCKER-USER` rule a second time, with `80` in place of `3001`.
+
    A ufw or firewalld rule does not limit a port that Docker publishes. For `<LAN interface>`, and to keep the rule after a restart, see [Limit who can reach Chatter](../security.md#limit-who-can-reach-chatter).
 5. Stop all old logins after a move to HTTPS. Before the move, other people on the network could read a login cookie. Each user does these steps:
    1. Open Chatter through the proxy. In **Settings > Your account**, click **Log out**.
