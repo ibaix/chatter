@@ -131,7 +131,7 @@ A card image with these files also keeps the journal on the card, and records th
 
 | What | How |
 | --- | --- |
-| `/etc/systemd/journald.conf.d/chatter.conf` | `Storage=persistent`, `SystemMaxUse=50M`, `SyncIntervalSec=5s`. The kernel messages of a start survive a power cut. |
+| `/etc/systemd/journald.conf.d/chatter.conf` | `Storage=persistent`, `SystemMaxUse=20M`, `SyncIntervalSec=5s`. The kernel messages of a start survive a power cut. |
 | `chatter-pi-health.service` | Runs `pi-health.sh record`: one line each 30 seconds to the journal (stdout). The persistent journal keeps it, so the script writes no file of its own. `OOMScoreAdjust=-900`, so the kernel stops it last. |
 | `chatter-boot-log.service` | At each start, runs `pi-health.sh previous-boot`. It writes the last 3000 lines (at most 1 MB) of the journal of the last start to `update/previous-boot.log` (mode 644), with the kernel, systemd, the Chatter, Docker and network units, and each line of the level warning or higher. The old file becomes `previous-boot.log.1`. Chatter puts both in the support bundle. |
 

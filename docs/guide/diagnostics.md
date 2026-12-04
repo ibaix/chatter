@@ -151,7 +151,7 @@ Before, this needed SSH and `journalctl -u chatter-update`.
 
 A new card image adds these to the Pi. The Chatter container cannot see the power supply, the network adapter, or the kernel log of the Pi. So these parts run outside Docker.
 
-- **The journal stays on the card.** Without this, the Pi keeps the journal only in memory, and a power cut loses it. The card keeps at most 50 MB of journal. The Pi writes the journal to the card within 5 seconds. A message such as `Undervoltage detected!` goes to the card at once.
+- **The journal stays on the card.** Without this, the Pi keeps the journal only in memory, and a power cut loses it. The card keeps at most 20 MB of journal. The Pi writes the journal to the card within 5 seconds. A message such as `Undervoltage detected!` goes to the card at once.
 - **A health line each 30 seconds.** `chatter-pi-health.service` writes a line to the journal: the under-voltage flags (`vcgencmd get_throttled`), the free memory, the load, and for each network adapter its state, its cable signal (`carrier`), its IPv4 address, and its errors. For example:
 
   ```
