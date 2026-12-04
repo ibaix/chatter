@@ -4,6 +4,7 @@ import { fetchHeartbeat, heartbeatDownloadUrl, setHeartbeatDetailed, type Heartb
 import { Notice } from '../../components/ui/Notice';
 import { Panel } from '../../components/ui/Panel';
 import { errorMessageOf } from '../../utils/errorMessage';
+import { formatDateTime } from '../../utils/formatters';
 import { DOWNLOAD_LINK } from './LogPanel';
 
 /**
@@ -17,7 +18,7 @@ export function HeartbeatPanel() {
   const labelId = useId();
 
   useEffect(() => {
-    fetchHeartbeat().then(setState, () => {});
+    fetchHeartbeat().then(setState, (failure: unknown) => setError(errorMessageOf(failure, 'Could not load the heartbeat')));
   }, []);
 
   const change = async (detailed: boolean) => {
@@ -53,9 +54,11 @@ export function HeartbeatPanel() {
           </div>
         )}
         {error && <Notice tone="error" title={error} />}
-        <div>
-          <a className={DOWNLOAD_LINK} href={heartbeatDownloadUrl()} download>Download the heartbeat</a>
-        </div>
+        {state?.on !== false && (
+          <div>
+            <a className={DOWNLOAD_LINK} href={heartbeatDownloadUrl()} download>Download the heartbeat</a>
+          </div>
+        )}
       </div>
     </Panel>
   );
@@ -64,9 +67,10 @@ export function HeartbeatPanel() {
 function detailText(state: HeartbeatState | null): string {
   if (state?.detailedByEnvironment) return 'On: a line each 2 seconds, because HEARTBEAT=detailed is set for the server.';
   if (state?.detailed) {
-    return 'On: a line each 2 seconds, and a line for each FANUC connect and disconnect. It stays on after a restart. '
-      + 'Turn it off when you know the cause of the problem, because it writes more to the card.';
+    const end = state.detailedUntil ? ` It goes back to a line each 30 seconds at ${formatDateTime(state.detailedUntil)}.` : '';
+    return 'On: a line each 2 seconds, and a line for each FANUC connect and disconnect. It stays on after a restart.'
+      + `${end} Turn it off when you know the cause of the problem, because it writes more to the card.`;
   }
   return 'A line each 2 seconds, and a line for each FANUC connect and disconnect. Use it to find why the computer stops. '
-    + 'It stays on after a restart, until you turn it off.';
+    + 'It stays on after a restart. After 7 days, it goes back to a line each 30 seconds.';
 }
