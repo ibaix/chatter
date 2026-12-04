@@ -83,6 +83,10 @@ test_the_health_recorder_is_copied() {
     test -f "$ROOT/etc/systemd/system/chatter-pi-health.service" -a -f "$ROOT/etc/systemd/system/chatter-boot-log.service"
   check "the journal setting keeps the journal on the card" \
     grep -qx "Storage=persistent" "$ROOT/etc/systemd/journald.conf.d/chatter.conf"
+  check "the journal on the card is small, so the Pi with 512 MB can read the last start quickly" \
+    grep -qx "SystemMaxUse=20M" "$ROOT/etc/systemd/journald.conf.d/chatter.conf"
+  check "the journal goes to the card within 5 seconds" \
+    grep -qx "SyncIntervalSec=5s" "$ROOT/etc/systemd/journald.conf.d/chatter.conf"
   check "the journal setting is root, 0644" test "$(owner_and_mode etc/systemd/journald.conf.d/chatter.conf)" = "0:0 644"
 }
 
