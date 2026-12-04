@@ -16,6 +16,7 @@
 # A health line looks like this:
 #   up=345.2 throttled=0x50005 mem_available_kb=45678 load=0.52/0.40/0.30 eth0=[up carrier=1 ipv4=yes rx_err=0 rx_drop=0 tx_err=0 tx_drop=0]
 # throttled is the value of "vcgencmd get_throttled": bit 0 is under-voltage now, bit 16 is under-voltage since the start.
+# ipv4=- tells that the address is unknown: there is no ip command, or it did not answer in time.
 set -uo pipefail
 export LC_ALL=C
 
@@ -24,6 +25,9 @@ ROOT="${PI_HEALTH_ROOT:-}"
 UPDATE_DIR="$ROOT/opt/chatter/update"
 PREVIOUS_BOOT_LOG="$UPDATE_DIR/previous-boot.log"
 INTERVAL_SECONDS="${PI_HEALTH_INTERVAL:-30}"
+# The most seconds for one command. During a brown-out, the VideoCore mailbox of the Pi can hang, and then vcgencmd
+# never stops. A command that hangs must not stop the record loop.
+COMMAND_TIMEOUT_SECONDS=3
 # The last lines of the journal of the last start, and the most bytes of them. The two files take at most 2 MB.
 PREVIOUS_BOOT_LINES=3000
 PREVIOUS_BOOT_LIMIT_BYTES="${PI_HEALTH_LOG_LIMIT:-1048576}"
@@ -68,7 +72,7 @@ health_line() {
 throttled() {
   local output
   command -v vcgencmd > /dev/null || return 1
-  output="$(vcgencmd get_throttled 2> /dev/null)" || return 1
+  output="$(timeout "$COMMAND_TIMEOUT_SECONDS" vcgencmd get_throttled 2> /dev/null)" || return 1
   [[ $output =~ ^throttled=(0x[0-9a-fA-F]+)$ ]] || return 1
   echo "${BASH_REMATCH[1]}"
 }
@@ -92,15 +96,23 @@ load() {
 
 # "eth0=[up carrier=1 ipv4=yes rx_err=0 rx_drop=0 tx_err=0 tx_drop=0]"
 interface_health() {
-  local folder="$1" name operstate carrier ipv4=no
+  local folder="$1" name operstate carrier ipv4
   name="${folder##*/}"
   operstate="$(first_word "$folder/operstate")" || operstate="-"
   # The kernel refuses to read carrier while the adapter is down
   carrier="$(first_word "$folder/carrier")" || carrier="-"
-  if ip -4 -o addr show dev "$name" 2> /dev/null | grep -q ' inet '; then ipv4=yes; fi
+  ipv4="$(ipv4_of "$name")"
   printf '%s=[%s carrier=%s ipv4=%s rx_err=%s rx_drop=%s tx_err=%s tx_drop=%s]' "$name" "$operstate" "$carrier" "$ipv4" \
     "$(statistic "$folder" rx_errors)" "$(statistic "$folder" rx_dropped)" \
     "$(statistic "$folder" tx_errors)" "$(statistic "$folder" tx_dropped)"
+}
+
+# yes or no, or - when it is unknown
+ipv4_of() {
+  local addresses
+  command -v ip > /dev/null || { echo "-"; return; }
+  addresses="$(timeout "$COMMAND_TIMEOUT_SECONDS" ip -4 -o addr show dev "$1" 2> /dev/null)" || { echo "-"; return; }
+  if grep -q ' inet ' <<< "$addresses"; then echo yes; else echo no; fi
 }
 
 statistic() {
@@ -116,15 +128,22 @@ first_word() {
 
 # The end of the journal of the last start, for Chatter. Written to a new file first, then renamed, so Chatter
 # never reads half a file. Readable by all: it has no secret, and Chatter runs as another user.
+# When the write fails (for example, the card is full), the files of the earlier starts stay as they are.
 write_previous_boot_log() {
   local temporary
   [ -d "$UPDATE_DIR" ] || { echo "There is no $UPDATE_DIR." >&2; return 1; }
+  # A power cut during an earlier write can leave a temporary file
+  rm -f -- "$UPDATE_DIR"/.previous-boot.*
   temporary="$(mktemp "$UPDATE_DIR/.previous-boot.XXXXXX")" || return 1
-  {
+  if ! {
     echo "# The end of the journal of the last start of the Pi. pi-health.sh wrote it at $(date -u +%Y-%m-%dT%H:%M:%SZ)."
     echo "# The time of a line before the clock of the Pi was set can be wrong. The order of the lines is correct."
     journal_of_last_start
-  } | tail --bytes="$PREVIOUS_BOOT_LIMIT_BYTES" > "$temporary"
+  } | tail --bytes="$PREVIOUS_BOOT_LIMIT_BYTES" > "$temporary"; then
+    echo "Could not write the journal of the last start to $temporary." >&2
+    rm -f -- "$temporary"
+    return 1
+  fi
   chmod 644 "$temporary"
   if [ -f "$PREVIOUS_BOOT_LOG" ]; then mv --force -- "$PREVIOUS_BOOT_LOG" "$PREVIOUS_BOOT_LOG.1"; fi
   mv --force -- "$temporary" "$PREVIOUS_BOOT_LOG"
