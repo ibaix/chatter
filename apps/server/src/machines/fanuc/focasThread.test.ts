@@ -1,7 +1,8 @@
 import { EventEmitter } from 'events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Focas } from './focas.js';
-import { FocasThread, FocasThreads, type FocasCallEvent, type FocasWorkerPort } from './focasThread.js';
+import { captureLog } from '../../logging/testSupport.js';
+import { FocasSession, FocasThread, FocasThreads, type FocasCallEvent, type FocasWorkerPort } from './focasThread.js';
 import { FocasRequestHandler, type FocasConnection, type FocasRequest } from './focasRequests.js';
 import { EW_BUSY, EW_SOCKET, FocasError, isConnectionLost } from './focasError.js';
 
@@ -493,10 +494,43 @@ describe('FocasThreads', () => {
       expect(events.at(-1)).toMatchObject({ phase: 'end', result: 'The FOCAS thread stopped (exit code 1)' });
     });
 
-    it('does not stop the calls when a watcher throws', async () => {
-      const { threads } = threadsWithFakeWorkers();
-      threads.watchCalls(() => { throw new Error('broken watcher'); });
-      await expect(threads.thread('m1').connect('10.0.0.1', 8193, 10)).resolves.toBeDefined();
+    it('does not stop the calls when a watcher throws, and logs a warning', async () => {
+      const log = captureLog();
+      try {
+        const { threads } = threadsWithFakeWorkers();
+        threads.watchCalls(() => { throw new Error('broken watcher'); });
+        await expect(threads.thread('m1').connect('10.0.0.1', 8193, 10)).resolves.toBeInstanceOf(FocasSession);
+        expect(log.text('warn')).toContain('A watcher of the FOCAS calls failed');
+      } finally {
+        log.restore();
+      }
+    });
+
+    it('forgets the calls of a thread that stopped, and times the next call from when it was sent', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+      let holdNewWorkers = false;
+      const { threads, workers } = threadsWithFakeWorkers(worker => { worker.held = holdNewWorkers; });
+      const thread = threads.thread('m1');
+      await thread.initialize();
+      workers[0].held = true;
+      const connecting = thread.connect('10.0.0.1', 8193, 10);
+      vi.setSystemTime(4_000);
+      workers[0].emit('exit', 1);
+      await expect(connecting).rejects.toThrow('exit code 1');
+      expect(threads.callsInFlight()).toEqual([]);
+
+      holdNewWorkers = true;
+      vi.setSystemTime(10_000);
+      const again = thread.connect('10.0.0.1', 8193, 10);
+      // The thread starts a new worker, then loads the library on it
+      await vi.waitFor(() => expect(threads.callsInFlight()).toHaveLength(1));
+      // vi.waitFor moves the fake clock a little. The old call was sent at 0, so its time would be 10 seconds or more.
+      const waited = threads.callsInFlight()[0].ms;
+      expect(waited).toBeLessThan(1_000);
+      vi.setSystemTime(Date.now() + 300);
+      expect(threads.callsInFlight()).toEqual([{ machine: 'm1', call: 'initialize', host: '10.0.0.1', ms: waited + 300 }]);
+      workers[1].release();
+      await again;
     });
   });
 
