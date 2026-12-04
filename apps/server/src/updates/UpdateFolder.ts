@@ -25,6 +25,8 @@ const STATUS_FILE_NAME = 'status.json';
 /** A newer helper also writes these */
 const NETWORK_FILE_NAME = 'network.json';
 const HELPER_LOG_NAME = 'helper.log';
+/** A newer card image writes the end of the journal of the last start of the Pi here, at each start (chatter-boot-log.service) */
+const PREVIOUS_BOOT_LOG_NAME = 'previous-boot.log';
 /** The helper keeps 2 files of 256 KB. Chatter reads at most this much of them. */
 const HELPER_LOG_LIMIT_BYTES = 512 * 1024;
 /** The helper writes small JSON files. A larger file is not read. */
@@ -79,6 +81,14 @@ export class UpdateFolder {
   /** The last lines of the helper log (the old file first), or null when there is none (an older card image) */
   async helperLog(limitBytes = HELPER_LOG_LIMIT_BYTES): Promise<string | null> {
     return readTailOfFiles([`${HELPER_LOG_NAME}.1`, HELPER_LOG_NAME].map(name => path.join(this.folder, name)), limitBytes);
+  }
+
+  /**
+   * The journal of the last start of the Pi, and of the start before it (the old file first).
+   * Root writes them outside Docker. Chatter only reads them, for the support bundle.
+   */
+  previousBootLogPaths(): string[] {
+    return [`${PREVIOUS_BOOT_LOG_NAME}.1`, PREVIOUS_BOOT_LOG_NAME].map(name => path.join(this.folder, name));
   }
 
   /** Ask the helper to check, install, or restart the Pi. The helper sees the request only when it is whole. */

@@ -51,6 +51,8 @@ import { INSTANCE_ID } from './diagnostics/instance.js';
 import { HistoryBackup } from './history-backup/HistoryBackup.js';
 import { VictoriaHistory } from './history-backup/victoriaHistory.js';
 import { historyBackupRoutes } from './routes/historyBackup.js';
+import { FlightRecorder } from './diagnostics/heartbeat/FlightRecorder.js';
+import { heartbeatRoutes } from './routes/heartbeat.js';
 
 /** Every API address starts with this */
 export const API_PREFIX = '/api';
@@ -90,6 +92,8 @@ export interface AppParts {
   historyHealthUrls?: Record<string, string>;
   /** The backup and restore of the history of one machine. Without it, the files go to data/history-backup. */
   historyBackup?: HistoryBackup;
+  /** The heartbeat of Chatter and of the computer, in data/flight. Without it, Chatter writes no heartbeat. */
+  heartbeat?: FlightRecorder;
 }
 
 /**
@@ -171,14 +175,17 @@ function diagnosticRoutes(
   { poller, updates, version, notifications }: { poller: HardwarePoller; updates: UpdateService; version: string; notifications: Notifications },
   {
     serverLog = new ServerLog(), connections = new ConnectionLog(), system = {}, historyHealthUrls = DEFAULT_HISTORY_HEALTH_URLS,
-  }: Pick<AppParts, 'serverLog' | 'connections' | 'system' | 'historyHealthUrls'>,
+    heartbeat = FlightRecorder.off(),
+  }: Pick<AppParts, 'serverLog' | 'connections' | 'system' | 'historyHealthUrls' | 'heartbeat'>,
 ) {
   return new Hono()
     .route('/', machineHealthRoutes(poller, connections))
     .route('/', logRoutes(serverLog))
+    .route('/', heartbeatRoutes(heartbeat))
     .route('/', systemRoutes(updates, { ...system, version }))
     .route('/', supportBundleRoutes({
       version, serverLog, connections, updates, historyHealthUrls,
+      heartbeatFiles: () => heartbeat.filePaths,
       // Read at the time of the bundle, from DATABASE_PATH
       dataFolder: () => dataFolder(),
       machines: () => poller.getMachines(),

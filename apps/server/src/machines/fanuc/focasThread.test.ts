@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Focas } from './focas.js';
-import { FocasThread, FocasThreads, type FocasWorkerPort } from './focasThread.js';
+import { FocasThread, FocasThreads, type FocasCallEvent, type FocasWorkerPort } from './focasThread.js';
 import { FocasRequestHandler, type FocasConnection, type FocasRequest } from './focasRequests.js';
 import { EW_BUSY, EW_SOCKET, FocasError, isConnectionLost } from './focasError.js';
 
@@ -481,7 +481,7 @@ describe('FocasThreads', () => {
 
     it('tells a failed connect with its error', async () => {
       const { threads, workers } = threadsWithFakeWorkers();
-      const events: { result?: string }[] = [];
+      const events: FocasCallEvent[] = [];
       threads.watchCalls(event => events.push(event));
       const thread = threads.thread('m1');
       await thread.initialize();
@@ -490,7 +490,7 @@ describe('FocasThreads', () => {
       workers[0].emit('exit', 1);
 
       await expect(connecting).rejects.toThrow('exit code 1');
-      expect(events.at(-1)?.result).toBe('The FOCAS thread stopped (exit code 1)');
+      expect(events.at(-1)).toMatchObject({ phase: 'end', result: 'The FOCAS thread stopped (exit code 1)' });
     });
 
     it('does not stop the calls when a watcher throws', async () => {

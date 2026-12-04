@@ -1,0 +1,212 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { createLogger } from '../../logging/logger.js';
+import type { FocasCallEvent, FocasCallInFlight } from '../../machines/fanuc/focasThread.js';
+import type { SettingsTable } from '../../storage/settingsTable.js';
+import { HeartbeatFile } from './HeartbeatFile.js';
+import { HealthReader, type HealthReadings } from './healthReadings.js';
+import { BOOT_PREFIX_LENGTH, summarizePreviousRun } from './previousRun.js';
+
+const log = createLogger('heartbeat');
+
+/** The time between two heartbeat lines: normal, and in the detailed mode */
+const NORMAL_INTERVAL_MS = 30_000;
+const DETAILED_INTERVAL_MS = 2_000;
+/** At the start, the summary reads this much of the end of the heartbeat file from before */
+const PREVIOUS_RUN_BYTES = 64 * 1024;
+/** Linux gives a new random ID at each start of the computer */
+const BOOT_ID_FILE = '/proc/sys/kernel/random/boot_id';
+
+const SETTING_KEY = 'heartbeat_detailed';
+const SETTING_ON = 'on';
+const SETTING_OFF = 'off';
+
+/** What Settings > Diagnostics shows about the heartbeat */
+export interface HeartbeatState {
+  /** False when HEARTBEAT=off. Then Chatter writes no heartbeat. */
+  on: boolean;
+  /** A line each 2 seconds, not each 30 seconds, and a line for each FOCAS connect and disconnect */
+  detailed: boolean;
+  /** HEARTBEAT=detailed is set. Then the switch in the web app cannot turn the detailed mode off. */
+  detailedByEnvironment: boolean;
+  intervalSeconds: number;
+}
+
+/** Where the detailed switch is saved */
+export interface HeartbeatSettingStore {
+  read(): string | undefined;
+  write(value: string): void;
+}
+
+export function sqliteHeartbeatSettingStore(settings: SettingsTable): HeartbeatSettingStore {
+  return { read: () => settings.get(SETTING_KEY), write: value => settings.set({ [SETTING_KEY]: value }) };
+}
+
+/** The switch, kept only until Chatter stops. For tests, and for an app with no database. */
+export function memoryHeartbeatSettingStore(): HeartbeatSettingStore {
+  let saved: string | undefined;
+  return { read: () => saved, write: value => void (saved = value) };
+}
+
+/** The parts of a HeartbeatFile that the recorder uses, so tests can give a file in memory */
+export type HeartbeatSink = Pick<HeartbeatFile, 'append' | 'tail' | 'close' | 'filePaths'>;
+
+export interface FlightRecorderParts {
+  /** Null: the heartbeat is off */
+  file: HeartbeatSink | null;
+  health: { read(): Promise<HealthReadings>; stop(): void };
+  version: string;
+  readBootId?: () => Promise<string | null>;
+  store: HeartbeatSettingStore;
+  /** HEARTBEAT=off turns the heartbeat off. HEARTBEAT=detailed turns on the detailed mode. */
+  environment?: NodeJS.ProcessEnv;
+  /** The FOCAS threads, for a line at each connect and disconnect in the detailed mode */
+  focas?: { watchCalls(watcher: (event: FocasCallEvent) => void): () => void };
+}
+
+/**
+ * The heartbeat ("flight recorder"): one line of health values each 30 seconds (each 2 seconds in the detailed mode)
+ * in `flight/heartbeat.log` in the data volume. Each line goes to the card before the next one, so after a power cut
+ * or a crash of the whole computer, the last lines tell what happened just before: the free memory, the under-voltage
+ * alarm of a Pi, the load, and the FOCAS call that ran.
+ * At each start, it logs how the last run ended (see previousRun.ts), and writes a start line with the boot ID of Linux.
+ */
+export class FlightRecorder {
+  private readonly file: HeartbeatSink | null;
+  private readonly health: FlightRecorderParts['health'];
+  private readonly detailedByEnvironment: boolean;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private running: Promise<void> = Promise.resolve();
+  private isStarted = false;
+  private isStopped = false;
+  private boot: string | undefined;
+  private unwatch: (() => void) | null = null;
+
+  constructor(private readonly parts: FlightRecorderParts) {
+    const mode = parts.environment?.HEARTBEAT?.trim().toLowerCase();
+    this.file = mode === 'off' ? null : parts.file;
+    this.health = parts.health;
+    this.detailedByEnvironment = mode === 'detailed';
+  }
+
+  /** The heartbeat in `dataFolder`/flight, with the real /proc and /sys, and the FOCAS calls of `focas` */
+  static forDataFolder(
+    dataFolder: string,
+    { focasCalls, ...parts }: Omit<FlightRecorderParts, 'file' | 'health'> & { focasCalls?: () => FocasCallInFlight[] },
+  ): FlightRecorder {
+    return new FlightRecorder({
+      ...parts,
+      file: new HeartbeatFile(path.join(dataFolder, 'flight', 'heartbeat.log')),
+      health: new HealthReader({ focasCalls }),
+    });
+  }
+
+  /** A heartbeat that writes nothing, for tests and for an app with no data folder */
+  static off(): FlightRecorder {
+    return new FlightRecorder({
+      file: null,
+      health: { read: () => Promise.reject(new Error('The heartbeat is off')), stop: () => undefined },
+      version: '',
+      store: memoryHeartbeatSettingStore(),
+    });
+  }
+
+  get state(): HeartbeatState {
+    const detailed = this.detailedByEnvironment || this.parts.store.read() === SETTING_ON;
+    return {
+      on: this.file !== null,
+      detailed,
+      detailedByEnvironment: this.detailedByEnvironment,
+      intervalSeconds: (detailed ? DETAILED_INTERVAL_MS : NORMAL_INTERVAL_MS) / 1000,
+    };
+  }
+
+  /** The heartbeat files, the old file first. None when the heartbeat is off. */
+  get filePaths(): string[] {
+    return this.file?.filePaths ?? [];
+  }
+
+  /** Log how the last run ended, write the start line and the first heartbeat, then a heartbeat at each interval */
+  async start(): Promise<void> {
+    const file = this.file;
+    if (!file || this.isStarted) return;
+    this.isStarted = true;
+    const readBootId = this.parts.readBootId ?? readLinuxBootId;
+    const [tail, bootId] = await Promise.all([file.tail(PREVIOUS_RUN_BYTES), readBootId()]);
+    this.boot = bootId?.slice(0, BOOT_PREFIX_LENGTH);
+    const readings = await this.readHealth();
+    const summary = summarizePreviousRun(tail, bootId, Date.now(), readings?.sysUp);
+    if (summary) log[summary.level](summary.message, summary.context);
+
+    void file.append(this.lineOf('start', { ...(bootId && { bootId }), version: this.parts.version, intervalSeconds: this.state.intervalSeconds }));
+    if (readings) void file.append(this.lineOf('beat', readings));
+    this.unwatch = this.parts.focas?.watchCalls(event => this.writeCall(event)) ?? null;
+    this.schedule();
+  }
+
+  /** The switch in Settings > Diagnostics. It is saved, so it stays after a restart, until an Admin turns it off. */
+  setDetailed(on: boolean, username: string): HeartbeatState {
+    this.parts.store.write(on ? SETTING_ON : SETTING_OFF);
+    log.info(on ? 'Detailed heartbeat on' : 'Detailed heartbeat off', { user: username });
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.schedule();
+    }
+    return this.state;
+  }
+
+  /** Write a stop line, so the next start knows that this run ended normally */
+  async stop(): Promise<void> {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.isStopped = true;
+    this.unwatch?.();
+    this.health.stop();
+    const file = this.file;
+    if (!file || !this.isStarted) return;
+    await this.running;
+    void file.append(this.lineOf('stop', {}));
+    await file.close();
+  }
+
+  private schedule(): void {
+    if (this.isStopped) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.running = this.beat();
+    }, this.state.intervalSeconds * 1000);
+    // The timer must not keep the server running at a stop
+    this.timer.unref?.();
+  }
+
+  private async beat(): Promise<void> {
+    const readings = await this.readHealth();
+    if (this.isStopped) return;
+    if (readings) void this.file?.append(this.lineOf('beat', readings));
+    this.schedule();
+  }
+
+  private async readHealth(): Promise<HealthReadings | null> {
+    try {
+      return await this.health.read();
+    } catch (error) {
+      log.warn('Could not read the health for the heartbeat', { error });
+      return null;
+    }
+  }
+
+  /** A line for each start and end of a FOCAS connect or disconnect, in the detailed mode only */
+  private writeCall(event: FocasCallEvent): void {
+    if (!this.state.detailed || this.isStopped) return;
+    void this.file?.append(this.lineOf('focas', event));
+  }
+
+  private lineOf(kind: string, values: object): string {
+    return JSON.stringify({ t: new Date().toISOString(), kind, ...(this.boot && { boot: this.boot }), ...values });
+  }
+}
+
+async function readLinuxBootId(): Promise<string | null> {
+  const text = await readFile(BOOT_ID_FILE, 'utf8').catch(() => null);
+  return text?.trim() || null;
+}
