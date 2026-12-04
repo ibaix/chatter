@@ -20,6 +20,8 @@ The update helper of the Pi writes its own log: `sudo journalctl -u chatter-upda
 
 When you run Chatter from source (`npm run dev`), the log is in the terminal.
 
+When the whole computer stops, see [If the computer stops](./diagnostics.md#if-the-computer-stops). Chatter also writes a [heartbeat](./diagnostics.md#heartbeat), and a new Pi card image keeps the [journal of the Pi](./diagnostics.md#pi-health) on the card.
+
 ## What a line says
 
 Each line has the time (UTC), the level, the part of Chatter that wrote it, the message, and the details:
@@ -107,5 +109,5 @@ Set these in the `environment:` of the `chatterbox` service in `docker-compose.y
 
 `docker-compose.yml` limits the log of each container to 3 files of 10 MB. When the newest file is full, Docker deletes the oldest one.
 So the logs of Chatter, VictoriaMetrics and vmalert use 90 MB at most, also on the SD card of a Pi.
-The files in the data volume add at most 12 MB: the server log (2 files of 1 MB) and the audit log (2 files of 5 MB).
+The files in the data volume add at most 16 MB: the server log (2 files of 1 MB), the audit log (2 files of 5 MB), and the [heartbeat](./diagnostics.md#heartbeat) (2 files of 2 MB).
 An update of Chatter brings this limit to a Pi that has an older `docker-compose.yml`.

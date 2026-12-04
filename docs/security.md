@@ -92,10 +92,11 @@ Chatter itself cannot install an update. It only puts the update file and a requ
 - The helper does not trust anything that Chatter says or puts in the folder. So an attacker who breaks into Chatter cannot use the helper to take control of the Pi.
 - A newer helper also accepts the request `reboot`, and restarts the Pi at most once in 15 minutes. So an attacker who breaks into Chatter can restart the Pi, but cannot keep it down.
 - A newer helper writes `network.json` (the addresses of the Pi, the gateway, and if SSH is on) and `helper.log` for **Settings > Diagnostics**. It writes each value only when the value has the expected shape.
+- A new card image also has a health recorder (`pi-health.sh`) that runs as root. It reads only `/proc`, `/sys` and the journal. It writes `previous-boot.log` into the update folder, which Chatter can read but not change. It never reads the inbox, and it never runs a file that Chatter wrote. A guardrail test makes sure that no service of the card runs a file from the update folder.
 
 ## Diagnostics
 
-Only an Admin can use **Settings > Diagnostics** and the routes behind it: `/api/logs`, `/api/logs/stream`, `/api/logs/debug`, `/api/support-bundle`, `/api/system/facts`, `/api/system/restart-chatter`, `/api/system/restart-pi`, and `/api/updates/helper-log` (the role must manage updates).
+Only an Admin can use **Settings > Diagnostics** and the routes behind it: `/api/logs`, `/api/logs/stream`, `/api/logs/debug`, `/api/support-bundle`, `/api/system/facts`, `/api/system/restart-chatter`, `/api/system/restart-pi`, `/api/heartbeat`, `/api/heartbeat/download`, and `/api/updates/helper-log` (the role must manage updates).
 Only an Admin can test or reconnect a machine: `/api/machine/:id/test` and `/api/machine/:id/reconnect` (the role must manage machines).
 Each logged-in user can read the connection of a machine: `/api/machine/:id/health`.
 
@@ -105,6 +106,8 @@ Each logged-in user can read the connection of a machine: `/api/machine/:id/heal
 - **The restarts are logged with the user name.** Restart Chatter ends the process, and Docker starts it again. Restart the Pi only writes the request `reboot` into the update inbox. The helper checks it as strictly as an update request (see below), restarts the Pi only when it does not check or install, and at most once in 15 minutes.
 - **The live log has limits**, so a forgotten browser tab cannot fill the memory of the Pi: at most 3 live logs, and 200 waiting lines for each. A slow browser loses lines, and Chatter tells how many.
 - **The log file** is in the data volume, next to `chatter.db` (`logs/chatter.log`, at most 2 files of 1 MB).
+- **The heartbeat has no secret.** It has the memory, the load, the temperature, the voltage, and the FANUC calls with the machine ID and the host address. It is in the data volume (`flight/heartbeat.log`, at most 2 files of 2 MB). A change of the detailed mode is in the audit log.
+- **The journal of the Pi can have addresses and user names.** A new card image writes the end of the journal of the last start (`previous-boot.log`) for the support bundle. It has the kernel, the network, the Chatter services and each warning, for example a failed SSH login with its address. Read the bundle before you send it to another person.
 
 ## Audit
 
