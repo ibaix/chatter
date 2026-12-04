@@ -208,12 +208,12 @@ Chatter then answers only on that IP address. A computer on the other network ca
 - **Updates.** The Docker package has no `.env` file, so an update does not change your setting. Keep the `.env` file when you replace the `chatter` folder (see [Update Chatter](./guide/update.md)).
 - **Did you change `"3001:3001"` in `docker-compose.yml` in an older version?** For example, to `"127.0.0.1:3001:3001"`. Do not change the new line. Put the IP address in the `.env` file, for example `CHATTER_BIND_ADDRESS=127.0.0.1`.
 - **To go back**, remove the line, then run `docker compose up -d` again.
-- **Not on the Pi card.** The update helper checks Chatter at `127.0.0.1:3001`. With a different address, each update fails the check and goes back to the old version. On the Pi card, use the `DOCKER-USER` rule.
+- **On the Pi card, use only `127.0.0.1`.** The update helper checks Chatter at `127.0.0.1:3001`. With a different address, such as the network address of the Pi, the check cannot reach Chatter. Then each update fails the check and goes back to the old version. `CHATTER_BIND_ADDRESS=127.0.0.1` is safe, because the check still reaches Chatter. Use it only for a reverse proxy on the Pi, and close port 80 too (see **Port 80 on the Pi card** above). To limit the other computers without a proxy, use the `DOCKER-USER` rule.
 - **IPv6 on the Pi card.** See [IPv6 on the Pi card](#ipv6-on-the-pi-card).
 
 ### IPv6 on the Pi card
 
-The `DOCKER-USER` rule stops only IPv4. On the Pi card, do not set `CHATTER_BIND_ADDRESS`. So a computer can open Chatter on the IPv6 address of the Pi, on port 3001 and on port 80.
+The `DOCKER-USER` rule stops only IPv4. On the Pi card, you cannot set `CHATTER_BIND_ADDRESS` to the IPv4 address of the Pi, because then each update fails (see [Publish Chatter on one address](#publish-chatter-on-one-address)). So a computer can open Chatter on the IPv6 address of the Pi, on port 3001 and on port 80. With a reverse proxy on the Pi, set `CHATTER_BIND_ADDRESS=127.0.0.1` and remove port 80 from the override file. Then a computer cannot open Chatter directly on IPv6.
 
 - A rule at your router stops only the IPv6 traffic from other networks. A computer on the same network as the Pi does not send its traffic through the router. So it can still open Chatter over IPv6. There, the Chatter login protects Chatter.
 - To stop this traffic too, turn off IPv6 on the Pi. On the Pi, run:
