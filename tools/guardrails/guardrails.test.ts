@@ -102,6 +102,16 @@ describe('update helper', () => {
   it('the health recorder does not read the inbox', () => {
     expect(read(`${inPi}/pi-health.sh`)).not.toContain('inbox');
   });
+
+  // A unit that the card image copies, but that is not enabled, never runs on the Pi
+  it('install-docker.sh enables each unit of the card that has an [Install] section', () => {
+    const units = readdirSync(join(ROOT, inPi)).filter(file => /\.(service|path|timer)$/.test(file))
+      .filter(unit => /^\[Install\]$/m.test(read(`${inPi}/${unit}`)));
+    const enableCommand = /^systemctl enable ((?:.*\\\n)*.*)$/m.exec(read(`${inPi}/install-docker.sh`))?.[1] ?? '';
+    const enabled = enableCommand.split(/[\s\\]+/).filter(Boolean);
+    expect(units).toEqual(expect.arrayContaining(['chatter.service', 'chatter-pi-health.service', 'chatter-boot-log.service']));
+    expect(enabled).toEqual(expect.arrayContaining(units));
+  });
 });
 
 describe('closed ports', () => {
