@@ -99,7 +99,7 @@ For more about the log, see [Server logs](./logs.md).
 Chatter writes the health of Chatter and of the computer to a file, one line each 30 seconds. Each line goes to the card at once, so the last lines stay after a power cut or a crash of the computer.
 At each start, Chatter reads the last line, and writes in the log how the last run ended (see [If the computer stops](#if-the-computer-stops)).
 
-- **Detailed heartbeat**: a line each 2 seconds, and a line at the start and at the end of each FANUC connect and disconnect. Use it to find why the computer stops. It stays on after a restart. Turn it off when you know the cause, because it writes more to the card.
+- **Detailed heartbeat**: a line each 2 seconds, and a line at the start and at the end of each FANUC connect and disconnect. Use it to find why the computer stops. It stays on after a restart. After 7 days, it goes back to a line each 30 seconds, because it writes more to the card. The panel shows the end time. Turn it off when you know the cause.
 - **Download the heartbeat**: the two heartbeat files, as one text file.
 
 Each line is one JSON object. A heartbeat line (`"kind":"beat"`) has these values. Chatter leaves out a value that the computer does not give, for example on a Mac or on Windows.
@@ -115,14 +115,14 @@ Each line is one JSON object. A heartbeat line (`"kind":"beat"`) has these value
 | `load` | The load of the computer: 1, 5 and 15 minutes |
 | `psi` | The percent of time that tasks waited for the CPU, the memory, or the disk in the last 10 seconds (`some` and `full`) |
 | `cpuTempC` | The temperature of the CPU |
-| `underVoltage` | `true` when a Raspberry Pi has too little voltage now |
+| `underVoltage` | `true` when a Raspberry Pi has too little voltage at the time of the line. A short dip between two lines does not show here. The health lines of the Pi show it (see [The health of the Pi](#pi-health)). |
 | `focasTcp` | The connections to FANUC controls (port 8193), by state. `SYN_SENT` tells that a control does not answer. |
 | `focas` | The FOCAS call that runs now for each FANUC machine, its host, and how long it runs (`ms`) |
 
 Other lines: `start` (with the full `bootId` and the version), `stop` (a normal stop), `focas` (a FANUC connect or disconnect, in the detailed mode), and `dropped` (lines that the card was too slow to write).
 
 The files are `flight/heartbeat.log` and `flight/heartbeat.log.1` in the data volume, at most 2 files of 2 MB. They keep about 2 days of lines, or about 4 hours in the detailed mode.
-To set the mode with no web app, set `HEARTBEAT=detailed` in the `environment:` of the `chatterbox` service. Then the switch cannot turn it off. `HEARTBEAT=off` turns the heartbeat off.
+To set the mode with no web app, set `HEARTBEAT=detailed` in the `environment:` of the `chatterbox` service. Then the switch cannot turn it off, and the detailed mode has no end time. `HEARTBEAT=off` turns the heartbeat off.
 
 The heartbeat costs little. It reads some files in `/proc` and `/sys`, and it starts no program. In a day, it writes about 2,880 lines (about 1.5 MB). In the detailed mode, it writes about 43,200 lines (about 22 MB).
 
@@ -158,7 +158,8 @@ A new card image adds these to the Pi. The Chatter container cannot see the powe
   up=345.67 throttled=0x50005 mem_available_kb=45678 load=0.52/0.40/0.30 eth0=[up carrier=1 ipv4=yes rx_err=0 rx_drop=0 tx_err=0 tx_drop=0]
   ```
 
-  `throttled=0x0` is good. Bit 0 (`0x1`) is under-voltage now. Bit 16 (`0x10000`) is under-voltage at a time since the start of the Pi.
+  `throttled=0x0` is good. Bit 0 (`0x1`) is under-voltage now. Bit 16 (`0x10000`) is under-voltage at a time since the start of the Pi. Bit 16 stays on, so it shows also a short dip that the `underVoltage` value of the heartbeat does not show.
+  `ipv4=-` tells that the address is unknown, because the `ip` command did not answer.
 - **The journal of the last start, for the support bundle.** At each start, the Pi writes the end of the journal of the last start to `previous-boot.log`. It has the kernel, systemd, the Chatter services, Docker, the network, and each warning or error. The support bundle has it, so you need no SSH.
 
 With SSH, read the same lines with `journalctl --boot=-1` (the last start) or `journalctl -u chatter-pi-health`.
