@@ -180,6 +180,15 @@ describe('FlightRecorder', () => {
     expect(file.kinds()).toEqual(['start', 'beat']);
   });
 
+  it('starts also when the summary of the last run fails', async () => {
+    // A tail that is not text makes the summary throw
+    file.tail = () => Promise.resolve({ broken: true } as unknown as string);
+    await recorder().start();
+
+    expect(file.kinds()).toEqual(['start', 'beat']);
+    expect(log.text('warn')).toContain('Could not tell how the last run of Chatter ended');
+  });
+
   it('has no boot field on a computer with no boot ID', async () => {
     await recorder({ readBootId: () => Promise.resolve(null) }).start();
     expect(file.parsed()[0]).toEqual({ t: '2026-12-04T10:00:00.000Z', kind: 'start', version: '1.8.4', intervalSeconds: 30 });

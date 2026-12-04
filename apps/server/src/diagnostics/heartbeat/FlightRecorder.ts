@@ -139,8 +139,7 @@ export class FlightRecorder {
     const [tail, bootId] = await Promise.all([file.tail(PREVIOUS_RUN_BYTES).catch(() => ''), readBootId().catch(() => null)]);
     this.boot = bootId?.slice(0, BOOT_PREFIX_LENGTH);
     const readings = await this.readHealth();
-    const summary = summarizePreviousRun(tail, bootId, Date.now(), readings?.sysUp);
-    if (summary) log[summary.level](summary.message, summary.context);
+    logPreviousRun(tail, bootId, readings?.sysUp);
 
     void file.append(this.lineOf('start', { ...(bootId && { bootId }), version: this.parts.version, intervalSeconds: this.state.intervalSeconds }));
     if (readings) void file.append(this.lineOf('beat', readings));
@@ -208,6 +207,16 @@ export class FlightRecorder {
 
   private lineOf(kind: string, values: object): string {
     return JSON.stringify({ t: new Date().toISOString(), kind, ...(this.boot && { boot: this.boot }), ...values });
+  }
+}
+
+/** Log how the last run ended. A damaged file must never stop the start of Chatter. */
+function logPreviousRun(tail: string, bootId: string | null, computerUptimeSeconds: number | undefined): void {
+  try {
+    const summary = summarizePreviousRun(tail, bootId, Date.now(), computerUptimeSeconds);
+    if (summary) log[summary.level](summary.message, summary.context);
+  } catch (error) {
+    log.warn('Could not tell how the last run of Chatter ended', { error });
   }
 }
 
