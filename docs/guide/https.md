@@ -20,6 +20,12 @@ A reverse proxy is a server that takes the HTTPS requests from the browsers, and
 3. Reload the page. At the bottom, **This page came** shows **Over HTTPS**, and **Through the proxy** shows the address of the proxy.
 4. Let only the proxy reach port 3001. This step is part of the security: a computer that reaches port 3001 directly, from a trusted address, can send a false user address.
    - **The proxy runs directly on the same computer, not in Docker.** Make a file with the name `.env` next to `docker-compose.yml`, with the line `CHATTER_BIND_ADDRESS=127.0.0.1`. Then run `docker compose up -d`. An update does not change the `.env` file. See [Publish Chatter on one address](../security.md#publish-chatter-on-one-address). Did you change `"3001:3001"` to `"127.0.0.1:3001:3001"` in an older `docker-compose.yml`? Do not change the new line. Use the `.env` file.
+
+     On the Pi card, `CHATTER_BIND_ADDRESS` changes only port 3001. The file `/opt/chatter/docker-compose.override.yml` also opens port 80, on all the IPv4 and IPv6 addresses of the Pi. So the other computers can still open Chatter on port 80, around the proxy. Also, the proxy cannot use port 80 while this file opens it. Then, for example, Caddy cannot send HTTP to HTTPS, and cannot get a certificate with the HTTP challenge. So remove port 80 from the file:
+     1. Run `sudo nano /opt/chatter/docker-compose.override.yml`. Remove the line `ports:` and the line `- "80:3001"` under it. Do not remove the other lines.
+     2. Run `cd /opt/chatter` and `sudo docker compose up -d`.
+
+     An update does not change this file, so port 80 stays closed. If you keep port 80 in the file, add a `DOCKER-USER` rule for port 80 (see below). This rule stops only IPv4, and the proxy still cannot use port 80.
    - **The proxy runs in a Docker container on the same computer.** Do not use `CHATTER_BIND_ADDRESS=127.0.0.1`. This proxy connects through the gateway of the Docker network (the `TRUST_PROXY: "172.18.0.1"` example in `docker-compose.yml`), so it cannot reach `127.0.0.1` of the computer. Use a rule in the `DOCKER-USER` chain, and leave out `! -s <proxy address>`. The rule then stops each computer on the network. The proxy container can still reach Chatter, because its traffic does not come in on the network interface.
    - **The proxy runs on a different computer.** Use a rule in the `DOCKER-USER` chain. Put the address of the proxy after `! -s`, not the address of your network:
      ```bash
