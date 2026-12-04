@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureLog, type CapturedLog } from '../../logging/testSupport.js';
@@ -7,6 +10,7 @@ import {
   FlightRecorder, memoryHeartbeatSettingStore, sqliteHeartbeatSettingStore, type FlightRecorderParts, type HeartbeatSink,
 } from './FlightRecorder.js';
 import type { HealthReadings } from './healthReadings.js';
+import { HeartbeatFile } from './HeartbeatFile.js';
 
 const BOOT_ID = 'abcdef01-2345-6789-abcd-ef0123456789';
 
@@ -305,5 +309,86 @@ describe('FlightRecorder', () => {
   it('has no boot field on a computer with no boot ID', async () => {
     await recorder({ readBootId: () => Promise.resolve(null) }).start();
     expect(file.parsed()[0]).toEqual({ t: '2026-12-04T10:00:00.000Z', kind: 'start', version: '1.8.4', intervalSeconds: 30 });
+  });
+});
+
+describe('FlightRecorder with a real heartbeat file', () => {
+  const OTHER_BOOT_ID = '99999999-2345-6789-abcd-ef0123456789';
+  let folder: string;
+  let filePath: string;
+  let log: CapturedLog;
+
+  beforeEach(() => {
+    folder = mkdtempSync(path.join(os.tmpdir(), 'flight-'));
+    filePath = path.join(folder, 'flight', 'heartbeat.log');
+    log = captureLog();
+  });
+
+  afterEach(() => {
+    log.restore();
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  /** A run of Chatter on the computer with the boot ID `bootId`. It writes to the same file as each other run. */
+  function run(bootId: string) {
+    const file = new HeartbeatFile(filePath);
+    const heartbeat = new FlightRecorder({
+      file,
+      health: { read: () => Promise.resolve(READINGS), stop: () => undefined },
+      version: '1.8.4',
+      readBootId: () => Promise.resolve(bootId),
+      store: memoryHeartbeatSettingStore(),
+      environment: {},
+    });
+    return { file, heartbeat };
+  }
+
+  it('tells at the next start that the last run stopped normally', async () => {
+    const first = run(BOOT_ID);
+    await first.heartbeat.start();
+    await first.heartbeat.stop();
+
+    const second = run(BOOT_ID);
+    await second.heartbeat.start();
+    await second.heartbeat.stop();
+    expect(log.text('info')).toContain('The last run of Chatter stopped normally computerRestarted=false');
+    expect(log.text('warn')).toBe('');
+  });
+
+  it('tells at the next start that only Chatter restarted, when the run did not stop and the boot ID is the same', async () => {
+    const first = run(BOOT_ID);
+    await first.heartbeat.start();
+    // Chatter ends with no stop: only the lines that are on the card stay
+    await first.file.close();
+
+    const second = run(BOOT_ID);
+    await second.heartbeat.start();
+    await second.heartbeat.stop();
+    expect(log.text('warn')).toContain('Chatter restarted after the last heartbeat with no normal stop, but the computer did not restart');
+    expect(log.text('warn')).toContain('computerRestarted=false');
+  });
+
+  it('tells at the next start that the computer restarted, when the run did not stop and the boot ID is new', async () => {
+    const first = run(BOOT_ID);
+    await first.heartbeat.start();
+    await first.file.close();
+
+    const second = run(OTHER_BOOT_ID);
+    await second.heartbeat.start();
+    await second.heartbeat.stop();
+    expect(log.text('warn')).toContain('The computer restarted after the last heartbeat, and Chatter did not stop normally');
+    expect(log.text('warn')).toContain('computerRestarted=true');
+  });
+
+  it('writes the boot ID of Linux in the start line, or none on a computer that has no boot ID', async () => {
+    const bootIdFile = '/proc/sys/kernel/random/boot_id';
+    const expected = existsSync(bootIdFile) ? readFileSync(bootIdFile, 'utf8').trim() : undefined;
+    const heartbeat = FlightRecorder.forDataFolder(folder, { version: '1.8.4', store: memoryHeartbeatSettingStore(), environment: {} });
+    await heartbeat.start();
+    await heartbeat.stop();
+
+    const start = JSON.parse(readFileSync(filePath, 'utf8').split('\n')[0]) as { kind: string; bootId?: string };
+    expect(start.kind).toBe('start');
+    expect(start.bootId).toBe(expected);
   });
 });
