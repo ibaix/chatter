@@ -9,7 +9,7 @@ const log = createLogger('heartbeat');
  * The size of one heartbeat file. With the old file, the heartbeat takes at most 4 MB on the card.
  * A line has about 500 bytes. So the two files keep about 2.5 days of lines each 30 seconds, or about 4 hours of lines each 2 seconds.
  */
-export const HEARTBEAT_FILE_BYTES = 2 * 1024 * 1024;
+const HEARTBEAT_FILE_BYTES = 2 * 1024 * 1024;
 /** Lines that wait for the card. When the card is too slow, more lines are dropped, so the memory stays low. */
 const MAX_PENDING_LINES = 20;
 
