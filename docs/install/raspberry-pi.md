@@ -91,9 +91,15 @@ To update Chatter on the Pi, see [Update Chatter](../guide/update.md).
 
 ### Port 80 and port 3001
 
-The Pi card opens Chatter on two ports: port 80 and port 3001. Port 80 is the usual port of a web page, so the address needs no port number, for example `http://chatter.local`. The address with `:3001` also works, for example `http://chatter.local:3001`. So old bookmarks and older Chatter apps still work.
+The Pi card opens Chatter on two ports: port 80 and port 3001. Port 80 is the usual port of a web page, so the address needs no port number, for example `http://chatter.local`. The address with `:3001` also works, for example `http://chatter.local:3001`. Keep port 3001 open, because these use it:
 
-The file `/opt/chatter/docker-compose.override.yml` on the card opens port 80. An update does not change this file (see [Security](../security.md#updates-on-the-pi-card)). So a card from an older version opens only port 3001, also after an update. To open port 80 on an older card, do one of these:
+- Old bookmarks.
+- **Find machines** looks for other Chatter servers on port 3001 (see [Diagnostics](../guide/diagnostics.md)).
+- The update helper checks Chatter at `127.0.0.1:3001` after an update.
+- A **Chatter address for links** with `:3001` in the notification settings (see [Notifications](../guide/notifications.md)).
+- The examples in the API docs and the AI agent docs use port 3001.
+
+The file `/opt/chatter/docker-compose.override.yml` on the card opens port 80. An update does not change this file (see [Pi card image](../develop/pi-image.md)). So a card from an older version opens only port 3001, also after an update. To open port 80 on an older card, do one of these:
 
 - Put a new card image on the card. Make a backup first (see [Update Chatter](../guide/update.md#back-up)).
 - Change the file by hand. On the Pi (over SSH, or with a keyboard), run `sudo nano /opt/chatter/docker-compose.override.yml`. Under the line `chatterbox:`, add these two lines, with the same spaces at the start:
@@ -102,6 +108,8 @@ The file `/opt/chatter/docker-compose.override.yml` on the card opens port 80. A
         - "80:3001"
   ```
   Save the file. Then run `cd /opt/chatter` and `sudo docker compose up -d`.
+
+  Did you limit port 3001 with a `DOCKER-USER` rule? Then add the same rule for port 80, with `80` in place of `3001`. A rule for port 3001 does not stop port 80. See [Limit who can reach Chatter](../security.md#limit-who-can-reach-chatter).
 
 Chatter on a computer (Docker) opens only port 3001. On a computer, another program often uses port 80.
 
