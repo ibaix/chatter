@@ -1,0 +1,14 @@
+[Unit]
+Description=Write the end of the journal of the last start of the Pi for the support bundle of Chatter
+# The journal of the earlier starts is on the card after the flush
+After=systemd-journal-flush.service local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/chatter/pi-health.sh previous-boot
+# The read of the journal must not slow down the start of Chatter
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

@@ -74,6 +74,18 @@ test_the_update_files_are_copied() {
     -a -f "$ROOT/etc/systemd/system/chatter-facts.service"
 }
 
+test_the_health_recorder_is_copied() {
+  set_up ""
+  copy_chatter > "$sandbox/output.log" 2>&1
+
+  check "the health recorder is on the card and can run" test "$(owner_and_mode opt/chatter/pi-health.sh)" = "0:0 755"
+  check "the recorder service and the boot log service are on the card" \
+    test -f "$ROOT/etc/systemd/system/chatter-pi-health.service" -a -f "$ROOT/etc/systemd/system/chatter-boot-log.service"
+  check "the journal setting keeps the journal on the card" \
+    grep -qx "Storage=persistent" "$ROOT/etc/systemd/journald.conf.d/chatter.conf"
+  check "the journal setting is root, 0644" test "$(owner_and_mode etc/systemd/journald.conf.d/chatter.conf)" = "0:0 644"
+}
+
 test_the_public_keys_are_copied() {
   local keys
   keys="$(mktemp -d)"
@@ -101,6 +113,7 @@ test_no_public_key_gives_a_warning() {
 
 test_the_update_folders_have_the_owners_of_the_plan
 test_the_update_files_are_copied
+test_the_health_recorder_is_copied
 test_the_public_keys_are_copied
 test_no_public_key_gives_a_warning
 
