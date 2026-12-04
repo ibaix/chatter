@@ -109,6 +109,22 @@ export function portsOpened(entry: ComposePort, environment: Environment = {}): 
   return { hostIp: parts.length === 3 ? parts[0] : '', containerPorts: range(containerPort) };
 }
 
+/**
+ * The host ports of one "ports:" entry, in the short or the long form: the ports that other computers connect to.
+ * Empty when the entry gives no host port, because Docker then picks a free host port.
+ */
+export function publishedPorts(entry: ComposePort, environment: Environment = {}): number[] {
+  if (typeof entry === 'number') return [];
+  if (typeof entry === 'object') {
+    const published = interpolate(String(entry.published ?? ''), environment);
+    return published ? range(published) : [];
+  }
+
+  const parts = shortFormParts(interpolate(entry, environment));
+  const hostPort = parts.length >= 2 ? parts[parts.length - 2] : '';
+  return hostPort ? range(hostPort) : [];
+}
+
 // Stands for any text that a user can give a variable. It has no ":" and no "/", so it stays in one part.
 const USER_TEXT = '<user text>';
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { interpolate, portsOpened, variableInPorts, variablesIn } from './composePorts';
+import { interpolate, portsOpened, publishedPorts, variableInPorts, variablesIn } from './composePorts';
 
 describe('portsOpened', () => {
   it.each([
@@ -85,6 +85,39 @@ describe('portsOpened', () => {
         containerPorts: [3001],
       });
     });
+  });
+});
+
+describe('publishedPorts', () => {
+  it.each([
+    ['3001', []],
+    ['3001:3001', [3001]],
+    ['80:3001', [80]],
+    ['127.0.0.1:8428:8428', [8428]],
+    ['127.0.0.1::8880', []],
+    ['[::1]:80:3001', [80]],
+    ['::1:80:3001', [80]],
+    ['8000-8002:9000-9002', [8000, 8001, 8002]],
+    ['80:3001/tcp', [80]],
+  ])('reads the host ports of the short form %s', (entry, ports) => {
+    expect(publishedPorts(entry)).toEqual(ports);
+  });
+
+  it('reads no host port for a number, because Docker then picks a host port', () => {
+    expect(publishedPorts(3001)).toEqual([]);
+  });
+
+  it('reads the host ports of the long form', () => {
+    expect(publishedPorts({ target: 3001, published: 80 })).toEqual([80]);
+    expect(publishedPorts({ target: 3001, published: '8000-8001' })).toEqual([8000, 8001]);
+    expect(publishedPorts({ target: 3001 })).toEqual([]);
+  });
+
+  it('reads the host port with the variables', () => {
+    expect(publishedPorts('${A:-}${A:+:}80:3001', { A: '192.0.2.10' })).toEqual([80]);
+    expect(publishedPorts('${PORT:-80}:3001')).toEqual([80]);
+    expect(publishedPorts('${PORT:-80}:3001', { PORT: '8080' })).toEqual([8080]);
+    expect(publishedPorts({ target: 3001, published: '${PORT:-80}' })).toEqual([80]);
   });
 });
 
