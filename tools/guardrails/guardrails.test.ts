@@ -83,6 +83,27 @@ describe('user data', () => {
   });
 });
 
+describe('update helper', () => {
+  // On the Pi, Chatter can write only into /opt/chatter/update/inbox. The root services outside Docker trust nothing
+  // from Chatter, so none of them runs a file from the update folder, and the health recorder never reads the inbox.
+  const inPi = 'tools/pi-image/in-pi';
+  const services = readdirSync(join(ROOT, inPi)).filter(file => file.endsWith('.service'));
+
+  it('finds the services of the Pi card', () => {
+    expect(services).toEqual(expect.arrayContaining(['chatter-update.service', 'chatter-pi-health.service', 'chatter-boot-log.service']));
+  });
+
+  it.each(services)('%s runs no file from the update folder that Chatter shares', service => {
+    const commands = read(`${inPi}/${service}`).split('\n').filter(line => /^Exec\w*=/.test(line));
+    expect(commands.length).toBeGreaterThan(0);
+    for (const command of commands) expect(command).not.toContain('/opt/chatter/update/');
+  });
+
+  it('the health recorder does not read the inbox', () => {
+    expect(read(`${inPi}/pi-health.sh`)).not.toContain('inbox');
+  });
+});
+
 describe('closed ports', () => {
   // VictoriaMetrics (8428), vmalert (8880) and the alert port (3002) have no login.
   const noLoginPorts = [8428, 8880, 3002];
