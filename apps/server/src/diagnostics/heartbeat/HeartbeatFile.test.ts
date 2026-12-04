@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -103,6 +103,30 @@ describe('HeartbeatFile', () => {
 
     expect(existsSync(filePath)).toBe(false);
     expect(log.lines.filter(line => line.text.includes('The heartbeat file cannot be written'))).toHaveLength(1);
+  });
+
+  it('does not move a file that is exactly at the limit, but moves it at the next line', async () => {
+    const file = new HeartbeatFile(filePath, 12);
+    await file.append('12345');
+    await file.append('67890');
+    expect(existsSync(`${filePath}.1`)).toBe(false);
+    expect(readFileSync(filePath, 'utf8')).toBe('12345\n67890\n');
+
+    await file.append('x');
+    await file.close();
+    expect(readFileSync(`${filePath}.1`, 'utf8')).toBe('12345\n67890\n');
+    expect(readFileSync(filePath, 'utf8')).toBe('x\n');
+  });
+
+  it('counts the size of a file from an earlier run, and moves it when the next line makes it too big', async () => {
+    mkdirSync(path.dirname(filePath));
+    writeFileSync(filePath, 'earlier\n');
+    const file = new HeartbeatFile(filePath, 12);
+    await file.append('1234');
+    await file.close();
+
+    expect(readFileSync(`${filePath}.1`, 'utf8')).toBe('earlier\n');
+    expect(readFileSync(filePath, 'utf8')).toBe('1234\n');
   });
 
   it('reads the last lines of both files, the old file first', async () => {
