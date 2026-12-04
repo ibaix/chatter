@@ -89,6 +89,19 @@ test_compose_keeps_the_data_volume_and_adds_the_update_folder() {
   check "the network history stays internal" grep -q 'internal: true' <<< "$(top_level_network history <<< "$config")"
 }
 
+# Docker Compose adds the "ports:" of the override file to the "ports:" of docker-compose.yml. So the Pi publishes
+# port 3001 (old bookmarks and older app versions) and port 80 (http://chatter.local), both to port 3001 of Chatter.
+test_compose_publishes_ports_80_and_3001_only_for_chatter() {
+  local config
+  config="$(compose_config --format json)"
+  check "chatterbox publishes the host ports 80 and 3001" \
+    service_has chatterbox '[.ports[].published] | sort == ["3001", "80"]' <<< "$config"
+  check "both host ports go to port 3001 of Chatter" service_has chatterbox '[.ports[].target] | unique == [3001]' <<< "$config"
+  check "both host ports are on all addresses" service_has chatterbox '[.ports[].host_ip // ""] | unique == [""]' <<< "$config"
+  check "victoriametrics publishes no port" service_has victoriametrics '.ports == null' <<< "$config"
+  check "vmalert publishes no port" service_has vmalert '.ports == null' <<< "$config"
+}
+
 # Prints the settings of one network in the top-level "networks:" of the compose config.
 top_level_network() {
   awk -v name="  $1:" '/^networks:/ { in_networks = 1; next } /^[^ ]/ { in_networks = 0 }
@@ -111,6 +124,7 @@ fi
 docker image inspect "$NODE_IMAGE" > /dev/null 2>&1 || docker pull --quiet "$NODE_IMAGE" > /dev/null
 test_compose_keeps_the_data_volume_and_adds_the_update_folder
 test_compose_keeps_the_container_rights
+test_compose_publishes_ports_80_and_3001_only_for_chatter
 test_node_can_write_only_in_the_inbox
 
 if [ "$failures" -ne 0 ]; then

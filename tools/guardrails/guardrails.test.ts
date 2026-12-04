@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { networksOf, type ComposeServiceNetworks } from './composeNetworks';
-import { interpolate, portsOpened, variableInPorts, variablesIn, type ComposePort, type OpenedPorts } from './composePorts';
+import { interpolate, portsOpened, publishedPorts, variableInPorts, variablesIn, type ComposePort, type OpenedPorts } from './composePorts';
 import { anchorsOf, docsLinksIn, docsPageFile, headingLinksIn } from './docsLinks';
 
 const ROOT = join(import.meta.dirname, '../..');
@@ -185,6 +185,16 @@ describe('closed ports', () => {
       )
       .map(named);
     expect(opened).toEqual([]);
+  });
+
+  // Only the Pi card publishes port 80, so a user can open http://chatter.local. On a shared computer, another
+  // program often uses port 80, so docker-compose.yml and the Docker packages publish only port 3001.
+  const piOverride = 'tools/pi-image/in-pi/docker-compose.override.yml';
+  it.each(composeFiles)('publishes host port 80 in %s only for chatterbox in the Pi override, and only to port 3001', file => {
+    const onPort80 = portsOf(file)
+      .filter(({ port }) => environmentsOf(port).some(environment => publishedPorts(port, environment).includes(80)))
+      .map(named);
+    expect(onPort80).toEqual(file === piOverride ? ['chatterbox: "80:3001"'] : []);
   });
 });
 
