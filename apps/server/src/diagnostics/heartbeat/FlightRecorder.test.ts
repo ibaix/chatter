@@ -116,6 +116,16 @@ describe('FlightRecorder', () => {
     expect(heartbeat.setDetailed(false, 'admin')).toEqual({ on: true, detailed: true, detailedByEnvironment: true, intervalSeconds: 2 });
   });
 
+  it('starts the health measurement only when the heartbeat is on', async () => {
+    const off = { read: () => Promise.resolve(READINGS), start: vi.fn(), stop: vi.fn() };
+    await recorder({ environment: { HEARTBEAT: 'off' }, health: off }).start();
+    expect(off.start).not.toHaveBeenCalled();
+
+    const on = { read: () => Promise.resolve(READINGS), start: vi.fn(), stop: vi.fn() };
+    await recorder({ health: on }).start();
+    expect(on.start).toHaveBeenCalledTimes(1);
+  });
+
   it('writes nothing with HEARTBEAT=off', async () => {
     const heartbeat = recorder({ environment: { HEARTBEAT: 'off' } });
     await heartbeat.start();
@@ -163,6 +173,38 @@ describe('FlightRecorder', () => {
     expect(file.closed).toBe(true);
     expect(health.stop).toHaveBeenCalledTimes(1);
     expect(unwatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes no heartbeat after the stop line when a read of the health ends after the stop', async () => {
+    let finishRead: (readings: HealthReadings) => void = () => undefined;
+    const read = vi.fn().mockResolvedValueOnce(READINGS)
+      .mockImplementationOnce(() => new Promise<HealthReadings>(resolve => { finishRead = resolve; }));
+    const heartbeat = recorder({ health: { read, stop: vi.fn() } });
+    await heartbeat.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(read).toHaveBeenCalledTimes(2);
+
+    const stopping = heartbeat.stop();
+    finishRead(READINGS);
+    await stopping;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(file.kinds()).toEqual(['start', 'beat', 'stop']);
+  });
+
+  it('stops within 1 second when a read of the health never ends', async () => {
+    const read = vi.fn().mockResolvedValueOnce(READINGS).mockImplementation(() => new Promise(() => undefined));
+    const heartbeat = recorder({ health: { read, stop: vi.fn() } });
+    await heartbeat.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    let stopped = false;
+    const stopping = heartbeat.stop().then(() => { stopped = true; });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(stopped).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await stopping;
+    expect(file.kinds()).toEqual(['start', 'beat', 'stop']);
+    expect(file.closed).toBe(true);
   });
 
   it('goes on after a read that fails', async () => {

@@ -64,6 +64,8 @@ export interface HealthSources {
   memoryUsage?: () => NodeJS.MemoryUsage;
   uptime?: () => number;
   focasCalls?: () => FocasCallInFlight[];
+  /** Tests give a spy, to see when the measurement starts */
+  monitorLoopDelay?: typeof monitorEventLoopDelay;
 }
 
 /**
@@ -76,22 +78,33 @@ export class HealthReader {
   private readonly memoryUsage: () => NodeJS.MemoryUsage;
   private readonly uptime: () => number;
   private readonly focasCalls: () => FocasCallInFlight[];
-  private readonly loopDelay: IntervalHistogram;
+  private readonly monitorLoopDelay: typeof monitorEventLoopDelay;
+  /** Null until start(), so a heartbeat that is off starts no timer */
+  private loopDelay: IntervalHistogram | null = null;
   /** The under-voltage alarm file: undefined before the first search, null when the computer has none */
   private voltageAlarm: string | null | undefined;
 
-  constructor({ root = '/', memoryUsage = () => process.memoryUsage(), uptime = () => process.uptime(), focasCalls = () => [] }: HealthSources = {}) {
+  constructor({
+    root = '/', memoryUsage = () => process.memoryUsage(), uptime = () => process.uptime(), focasCalls = () => [],
+    monitorLoopDelay = monitorEventLoopDelay,
+  }: HealthSources = {}) {
     this.root = root;
     this.memoryUsage = memoryUsage;
     this.uptime = uptime;
     this.focasCalls = focasCalls;
-    this.loopDelay = monitorEventLoopDelay({ resolution: LOOP_RESOLUTION_MS });
+    this.monitorLoopDelay = monitorLoopDelay;
+  }
+
+  /** Start the event loop measurement */
+  start(): void {
+    if (this.loopDelay) return;
+    this.loopDelay = this.monitorLoopDelay({ resolution: LOOP_RESOLUTION_MS });
     this.loopDelay.enable();
   }
 
   /** Stop the event loop measurement */
   stop(): void {
-    this.loopDelay.disable();
+    this.loopDelay?.disable();
   }
 
   async read(): Promise<HealthReadings> {
@@ -130,6 +143,7 @@ export class HealthReader {
   /** The event loop delay since the last line. Then the count starts again. */
   private takeLoopDelay(): { loopMaxMs: number; loopP99Ms: number } {
     const delay = this.loopDelay;
+    if (!delay) return { loopMaxMs: 0, loopP99Ms: 0 };
     // Each sample is the time between two ticks of the timer, so the resolution is taken off
     const delayMs = (ns: number) => round(Math.max(0, ns / NS_PER_MS - LOOP_RESOLUTION_MS), 1);
     const values = delay.count > 0 ? { loopMaxMs: delayMs(delay.max), loopP99Ms: delayMs(delay.percentile(99)) } : { loopMaxMs: 0, loopP99Ms: 0 };

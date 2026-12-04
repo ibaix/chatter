@@ -14,6 +14,8 @@ const NORMAL_INTERVAL_MS = 30_000;
 const DETAILED_INTERVAL_MS = 2_000;
 /** At the start, the summary reads this much of the end of the heartbeat file from before */
 const PREVIOUS_RUN_BYTES = 64 * 1024;
+/** The longest time that a stop waits for a heartbeat that runs, so a stuck read of /proc cannot hold up the shutdown */
+const STOP_WAIT_MS = 1_000;
 /** Linux gives a new random ID at each start of the computer */
 const BOOT_ID_FILE = '/proc/sys/kernel/random/boot_id';
 
@@ -54,7 +56,8 @@ export type HeartbeatSink = Pick<HeartbeatFile, 'append' | 'tail' | 'close' | 'f
 export interface FlightRecorderParts {
   /** Null: the heartbeat is off */
   file: HeartbeatSink | null;
-  health: { read(): Promise<HealthReadings>; stop(): void };
+  /** start() begins the measurements that run between two lines. It is called only when the heartbeat is on. */
+  health: { read(): Promise<HealthReadings>; start?(): void; stop(): void };
   version: string;
   readBootId?: () => Promise<string | null>;
   store: HeartbeatSettingStore;
@@ -134,6 +137,7 @@ export class FlightRecorder {
     const file = this.file;
     if (!file || this.isStarted) return;
     this.isStarted = true;
+    this.health.start?.();
     const readBootId = this.parts.readBootId ?? readLinuxBootId;
     // The heartbeat must never stop Chatter from starting
     const [tail, bootId] = await Promise.all([file.tail(PREVIOUS_RUN_BYTES).catch(() => ''), readBootId().catch(() => null)]);
@@ -168,7 +172,7 @@ export class FlightRecorder {
     this.health.stop();
     const file = this.file;
     if (!file || !this.isStarted) return;
-    await this.running;
+    await waitAtMost(this.running, STOP_WAIT_MS);
     void file.append(this.lineOf('stop', {}), { keep: true });
     await file.close();
   }
@@ -207,6 +211,17 @@ export class FlightRecorder {
 
   private lineOf(kind: string, values: object): string {
     return JSON.stringify({ t: new Date().toISOString(), kind, ...(this.boot && { boot: this.boot }), ...values });
+  }
+}
+
+/** Wait for `promise`, but not longer than `ms` */
+async function waitAtMost(promise: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, ms); });
+  try {
+    await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { countTcpStates, HealthReader, readPressure } from './healthReadings.js';
 
 /** A fake "/" of a Raspberry Pi, with the files that the heartbeat reads */
@@ -118,6 +119,18 @@ describe('HealthReader', () => {
 
     writeFiles(root, { 'sys/class/hwmon/hwmon3/in0_lcrit_alarm': '1\n' });
     expect((await health.read()).underVoltage).toBe(true);
+  });
+
+  it('measures the event loop delay only after start, so a heartbeat that is off costs nothing', async () => {
+    const monitor = vi.fn(monitorEventLoopDelay);
+    const health = new HealthReader({ root, monitorLoopDelay: monitor });
+    expect(monitor).not.toHaveBeenCalled();
+    expect(await health.read()).toMatchObject({ loopMaxMs: 0, loopP99Ms: 0 });
+
+    health.start();
+    health.start();
+    expect(monitor).toHaveBeenCalledTimes(1);
+    health.stop();
   });
 
   it('skips a value that is not a number', async () => {
