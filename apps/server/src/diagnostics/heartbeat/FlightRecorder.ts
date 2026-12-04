@@ -19,8 +19,12 @@ const STOP_WAIT_MS = 1_000;
 /** Linux gives a new random ID at each start of the computer */
 const BOOT_ID_FILE = '/proc/sys/kernel/random/boot_id';
 
+/** The detailed mode writes more to the card, so it ends after this time, also when the Admin forgets it */
+const DETAILED_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The saved switch: 'off', or the end time of the detailed mode (ISO). Versions before the end time saved 'on'. */
 const SETTING_KEY = 'heartbeat_detailed';
-const SETTING_ON = 'on';
+const SETTING_OLD_ON = 'on';
 const SETTING_OFF = 'off';
 
 /** What Settings > Diagnostics shows about the heartbeat */
@@ -29,6 +33,8 @@ export interface HeartbeatState {
   on: boolean;
   /** A line each 2 seconds, not each 30 seconds, and a line for each FOCAS connect and disconnect */
   detailed: boolean;
+  /** When the detailed mode goes back to the normal mode (ISO), or null. HEARTBEAT=detailed has no end time. */
+  detailedUntil: string | null;
   /** HEARTBEAT=detailed is set. Then the switch in the web app cannot turn the detailed mode off. */
   detailedByEnvironment: boolean;
   intervalSeconds: number;
@@ -78,8 +84,8 @@ export class FlightRecorder {
   private readonly file: HeartbeatSink | null;
   private readonly health: FlightRecorderParts['health'];
   private readonly detailedByEnvironment: boolean;
-  /** The saved switch, read once, so a heartbeat each 2 seconds does not ask the database each time */
-  private isDetailedSaved: boolean;
+  /** The end time of the saved switch (ms), or null when it is off. Read once, so a heartbeat each 2 seconds does not ask the database. */
+  private detailedUntil: number | null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<void> = Promise.resolve();
   private isStarted = false;
@@ -92,7 +98,7 @@ export class FlightRecorder {
     this.file = mode === 'off' ? null : parts.file;
     this.health = parts.health;
     this.detailedByEnvironment = mode === 'detailed';
-    this.isDetailedSaved = parts.store.read() === SETTING_ON;
+    this.detailedUntil = this.readDetailedUntil();
   }
 
   /** The heartbeat in `dataFolder`/flight, with the real /proc and /sys, and the FOCAS calls of `focas` */
@@ -118,10 +124,12 @@ export class FlightRecorder {
   }
 
   get state(): HeartbeatState {
-    const detailed = this.detailedByEnvironment || this.isDetailedSaved;
+    const until = this.detailedByEnvironment ? null : this.savedDetailedUntil();
+    const detailed = this.detailedByEnvironment || until !== null;
     return {
       on: this.file !== null,
       detailed,
+      detailedUntil: until === null ? null : new Date(until).toISOString(),
       detailedByEnvironment: this.detailedByEnvironment,
       intervalSeconds: (detailed ? DETAILED_INTERVAL_MS : NORMAL_INTERVAL_MS) / 1000,
     };
@@ -151,10 +159,10 @@ export class FlightRecorder {
     this.schedule();
   }
 
-  /** The switch in Settings > Diagnostics. It is saved, so it stays after a restart, until an Admin turns it off. */
+  /** The switch in Settings > Diagnostics. It is saved, so it stays after a restart, until an Admin turns it off or 7 days pass. */
   setDetailed(on: boolean, username: string): HeartbeatState {
-    this.parts.store.write(on ? SETTING_ON : SETTING_OFF);
-    this.isDetailedSaved = on;
+    this.detailedUntil = on ? Date.now() + DETAILED_DURATION_MS : null;
+    this.saveDetailedUntil();
     log.info(on ? 'Detailed heartbeat on' : 'Detailed heartbeat off', { user: username });
     if (this.timer) {
       clearTimeout(this.timer);
@@ -175,6 +183,36 @@ export class FlightRecorder {
     await waitAtMost(this.running, STOP_WAIT_MS);
     void file.append(this.lineOf('stop', {}), { keep: true });
     await file.close();
+  }
+
+  /** The saved switch. An old 'on' gets an end time 7 days from now. */
+  private readDetailedUntil(): number | null {
+    const saved = this.parts.store.read();
+    if (saved === SETTING_OLD_ON) {
+      this.detailedUntil = Date.now() + DETAILED_DURATION_MS;
+      this.saveDetailedUntil();
+      return this.detailedUntil;
+    }
+    const until = saved === undefined ? Number.NaN : Date.parse(saved);
+    return Number.isNaN(until) ? null : until;
+  }
+
+  /** The end time of the saved switch, or null. After the end time, the switch is turned off and saved. */
+  private savedDetailedUntil(): number | null {
+    if (this.detailedUntil !== null && Date.now() >= this.detailedUntil) {
+      this.detailedUntil = null;
+      this.saveDetailedUntil();
+      log.info('The detailed heartbeat ended after 7 days');
+    }
+    return this.detailedUntil;
+  }
+
+  private saveDetailedUntil(): void {
+    try {
+      this.parts.store.write(this.detailedUntil === null ? SETTING_OFF : new Date(this.detailedUntil).toISOString());
+    } catch (error) {
+      log.warn('Could not save the detailed heartbeat switch', { error });
+    }
   }
 
   private schedule(): void {

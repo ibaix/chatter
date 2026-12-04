@@ -59,10 +59,10 @@ describe('heartbeat routes', () => {
   });
 
   it('gives the mode, and an admin can turn the detailed mode on and off, with an audit line', async () => {
-    expect(await (await request('/api/heartbeat')).json()).toEqual({ on: true, detailed: false, detailedByEnvironment: false, intervalSeconds: 30 });
+    expect(await (await request('/api/heartbeat')).json()).toEqual({ on: true, detailed: false, detailedUntil: null, detailedByEnvironment: false, intervalSeconds: 30 });
 
     const res = await request('/api/heartbeat', { method: 'PUT', body: '{"detailed":true}' });
-    expect(await res.json()).toEqual({ on: true, detailed: true, detailedByEnvironment: false, intervalSeconds: 2 });
+    expect(await res.json()).toEqual(expect.objectContaining({ detailed: true, detailedUntil: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) as string, intervalSeconds: 2 }));
     expect(log.text('info')).toContain('Detailed heartbeat on user=admin');
     expect(audit.lines.join('\n')).toContain('method=PUT route=/api/heartbeat status=200');
   });

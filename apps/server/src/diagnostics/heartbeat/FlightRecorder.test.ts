@@ -1,7 +1,11 @@
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureLog, type CapturedLog } from '../../logging/testSupport.js';
 import type { FocasCallEvent } from '../../machines/fanuc/focasThread.js';
-import { FlightRecorder, memoryHeartbeatSettingStore, type FlightRecorderParts, type HeartbeatSink } from './FlightRecorder.js';
+import { SettingsTable } from '../../storage/settingsTable.js';
+import {
+  FlightRecorder, memoryHeartbeatSettingStore, sqliteHeartbeatSettingStore, type FlightRecorderParts, type HeartbeatSink,
+} from './FlightRecorder.js';
 import type { HealthReadings } from './healthReadings.js';
 
 const BOOT_ID = 'abcdef01-2345-6789-abcd-ef0123456789';
@@ -93,8 +97,10 @@ describe('FlightRecorder', () => {
     await heartbeat.start();
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(heartbeat.setDetailed(true, 'admin')).toEqual({ on: true, detailed: true, detailedByEnvironment: false, intervalSeconds: 2 });
-    expect(store.read()).toBe('on');
+    expect(heartbeat.setDetailed(true, 'admin')).toEqual({
+      on: true, detailed: true, detailedUntil: '2026-12-11T10:00:00.000Z', detailedByEnvironment: false, intervalSeconds: 2,
+    });
+    expect(store.read()).toBe('2026-12-11T10:00:00.000Z');
     expect(log.text('info')).toContain('Detailed heartbeat on user=admin');
     await vi.advanceTimersByTimeAsync(4_000);
     expect(file.kinds().filter(kind => kind === 'beat')).toHaveLength(3);
@@ -105,15 +111,80 @@ describe('FlightRecorder', () => {
     expect(file.kinds().filter(kind => kind === 'beat')).toHaveLength(3);
   });
 
-  it('keeps the detailed mode of the settings after a restart', async () => {
+  it('keeps the detailed mode of the settings after a restart, until its end time', async () => {
     const store = memoryHeartbeatSettingStore();
-    store.write('on');
-    expect(recorder({ store }).state).toMatchObject({ detailed: true, intervalSeconds: 2 });
+    store.write('2026-12-05T10:00:00.000Z');
+    expect(recorder({ store }).state).toEqual({
+      on: true, detailed: true, detailedUntil: '2026-12-05T10:00:00.000Z', detailedByEnvironment: false, intervalSeconds: 2,
+    });
+
+    store.write('2026-12-04T09:59:59.000Z');
+    expect(recorder({ store }).state).toMatchObject({ detailed: false, detailedUntil: null, intervalSeconds: 30 });
+    expect(store.read()).toBe('off');
   });
 
-  it('is detailed with HEARTBEAT=detailed, also when the switch is off', () => {
+  it('gives a detailed mode that an older version saved as "on" an end time 7 days from now', () => {
+    const store = memoryHeartbeatSettingStore();
+    store.write('on');
+    expect(recorder({ store }).state).toMatchObject({ detailed: true, detailedUntil: '2026-12-11T10:00:00.000Z' });
+    expect(store.read()).toBe('2026-12-11T10:00:00.000Z');
+  });
+
+  it('goes back to the normal mode 7 days after an Admin turned on the detailed mode', async () => {
+    const store = memoryHeartbeatSettingStore();
+    const heartbeat = recorder({ store });
+    await heartbeat.start();
+    heartbeat.setDetailed(true, 'admin');
+    await vi.advanceTimersByTimeAsync(2_000);
+    const beats = () => file.kinds().filter(kind => kind === 'beat').length;
+    expect(beats()).toBe(2);
+
+    vi.setSystemTime(Date.parse('2026-12-11T10:00:00.000Z'));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(beats()).toBe(3);
+    expect(heartbeat.state).toMatchObject({ detailed: false, detailedUntil: null, intervalSeconds: 30 });
+    expect(store.read()).toBe('off');
+    expect(log.text('info')).toContain('The detailed heartbeat ended after 7 days');
+
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(beats()).toBe(3);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(beats()).toBe(4);
+  });
+
+  it('is detailed with HEARTBEAT=detailed, with no end time, also when the switch is off', () => {
     const heartbeat = recorder({ environment: { HEARTBEAT: 'detailed' } });
-    expect(heartbeat.setDetailed(false, 'admin')).toEqual({ on: true, detailed: true, detailedByEnvironment: true, intervalSeconds: 2 });
+    expect(heartbeat.setDetailed(false, 'admin')).toEqual({
+      on: true, detailed: true, detailedUntil: null, detailedByEnvironment: true, intervalSeconds: 2,
+    });
+    vi.setSystemTime(Date.parse('2027-01-01T00:00:00.000Z'));
+    expect(heartbeat.state.detailed).toBe(true);
+  });
+
+  it.each([' Detailed ', 'DETAILED'])('reads HEARTBEAT=%j as detailed', value => {
+    expect(recorder({ environment: { HEARTBEAT: value } }).state.detailedByEnvironment).toBe(true);
+  });
+
+  it.each([' OFF ', 'Off'])('reads HEARTBEAT=%j as off', value => {
+    expect(recorder({ environment: { HEARTBEAT: value } }).state.on).toBe(false);
+  });
+
+  it('is in the normal mode with an unknown HEARTBEAT value', () => {
+    expect(recorder({ environment: { HEARTBEAT: 'verbose' } }).state).toEqual({
+      on: true, detailed: false, detailedUntil: null, detailedByEnvironment: false, intervalSeconds: 30,
+    });
+  });
+
+  it('keeps the detailed mode in the SQLite settings, for the next start of Chatter', () => {
+    const db = new Database(':memory:');
+    const first = recorder({ store: sqliteHeartbeatSettingStore(new SettingsTable(db)) });
+    first.setDetailed(true, 'admin');
+
+    const second = recorder({ store: sqliteHeartbeatSettingStore(new SettingsTable(db)) });
+    expect(second.state).toMatchObject({ detailed: true, detailedUntil: '2026-12-11T10:00:00.000Z' });
+    second.setDetailed(false, 'admin');
+    expect(recorder({ store: sqliteHeartbeatSettingStore(new SettingsTable(db)) }).state.detailed).toBe(false);
+    db.close();
   });
 
   it('starts the health measurement only when the heartbeat is on', async () => {
