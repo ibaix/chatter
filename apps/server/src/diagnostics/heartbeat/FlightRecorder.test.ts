@@ -169,6 +169,12 @@ describe('FlightRecorder', () => {
     expect(log.text('warn')).toContain('Could not read the health for the heartbeat');
   });
 
+  it('starts also when the old file or the boot ID cannot be read', async () => {
+    file.tail = () => Promise.reject(new Error('EIO'));
+    await recorder({ readBootId: () => Promise.reject(new Error('EACCES')) }).start();
+    expect(file.kinds()).toEqual(['start', 'beat']);
+  });
+
   it('has no boot field on a computer with no boot ID', async () => {
     await recorder({ readBootId: () => Promise.resolve(null) }).start();
     expect(file.parsed()[0]).toEqual({ t: '2026-12-04T10:00:00.000Z', kind: 'start', version: '1.8.4', intervalSeconds: 30 });

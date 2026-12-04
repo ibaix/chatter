@@ -75,6 +75,8 @@ export class FlightRecorder {
   private readonly file: HeartbeatSink | null;
   private readonly health: FlightRecorderParts['health'];
   private readonly detailedByEnvironment: boolean;
+  /** The saved switch, read once, so a heartbeat each 2 seconds does not ask the database each time */
+  private isDetailedSaved: boolean;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<void> = Promise.resolve();
   private isStarted = false;
@@ -87,6 +89,7 @@ export class FlightRecorder {
     this.file = mode === 'off' ? null : parts.file;
     this.health = parts.health;
     this.detailedByEnvironment = mode === 'detailed';
+    this.isDetailedSaved = parts.store.read() === SETTING_ON;
   }
 
   /** The heartbeat in `dataFolder`/flight, with the real /proc and /sys, and the FOCAS calls of `focas` */
@@ -112,7 +115,7 @@ export class FlightRecorder {
   }
 
   get state(): HeartbeatState {
-    const detailed = this.detailedByEnvironment || this.parts.store.read() === SETTING_ON;
+    const detailed = this.detailedByEnvironment || this.isDetailedSaved;
     return {
       on: this.file !== null,
       detailed,
@@ -132,7 +135,8 @@ export class FlightRecorder {
     if (!file || this.isStarted) return;
     this.isStarted = true;
     const readBootId = this.parts.readBootId ?? readLinuxBootId;
-    const [tail, bootId] = await Promise.all([file.tail(PREVIOUS_RUN_BYTES), readBootId()]);
+    // The heartbeat must never stop Chatter from starting
+    const [tail, bootId] = await Promise.all([file.tail(PREVIOUS_RUN_BYTES).catch(() => ''), readBootId().catch(() => null)]);
     this.boot = bootId?.slice(0, BOOT_PREFIX_LENGTH);
     const readings = await this.readHealth();
     const summary = summarizePreviousRun(tail, bootId, Date.now(), readings?.sysUp);
@@ -147,6 +151,7 @@ export class FlightRecorder {
   /** The switch in Settings > Diagnostics. It is saved, so it stays after a restart, until an Admin turns it off. */
   setDetailed(on: boolean, username: string): HeartbeatState {
     this.parts.store.write(on ? SETTING_ON : SETTING_OFF);
+    this.isDetailedSaved = on;
     log.info(on ? 'Detailed heartbeat on' : 'Detailed heartbeat off', { user: username });
     if (this.timer) {
       clearTimeout(this.timer);
