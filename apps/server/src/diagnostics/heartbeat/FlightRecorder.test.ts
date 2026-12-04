@@ -9,12 +9,15 @@ const BOOT_ID = 'abcdef01-2345-6789-abcd-ef0123456789';
 /** A heartbeat file in memory */
 class MemoryFile implements HeartbeatSink {
   readonly lines: string[] = [];
+  /** The lines that must never be dropped */
+  readonly kept: string[] = [];
   closed = false;
   readonly filePaths = ['/data/flight/heartbeat.log.1', '/data/flight/heartbeat.log'];
   constructor(private readonly before = '') {}
 
-  append(line: string): Promise<void> {
+  append(line: string, { keep = false }: { keep?: boolean } = {}): Promise<void> {
     this.lines.push(line);
+    if (keep) this.kept.push(line);
     return Promise.resolve();
   }
 
@@ -49,6 +52,7 @@ describe('FlightRecorder', () => {
     file = new MemoryFile();
     log = captureLog();
     watcher = null;
+    unwatch.mockClear();
   });
 
   afterEach(() => {
@@ -155,9 +159,10 @@ describe('FlightRecorder', () => {
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(file.kinds()).toEqual(['start', 'beat', 'stop']);
+    expect(file.kept).toEqual([file.lines[2]]);
     expect(file.closed).toBe(true);
-    expect(health.stop).toHaveBeenCalled();
-    expect(unwatch).toHaveBeenCalled();
+    expect(health.stop).toHaveBeenCalledTimes(1);
+    expect(unwatch).toHaveBeenCalledTimes(1);
   });
 
   it('goes on after a read that fails', async () => {

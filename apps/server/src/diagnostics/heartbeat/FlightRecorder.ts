@@ -170,7 +170,7 @@ export class FlightRecorder {
     const file = this.file;
     if (!file || !this.isStarted) return;
     await this.running;
-    void file.append(this.lineOf('stop', {}));
+    void file.append(this.lineOf('stop', {}), { keep: true });
     await file.close();
   }
 

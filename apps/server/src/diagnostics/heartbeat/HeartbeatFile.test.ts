@@ -1,9 +1,19 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { captureLog, type CapturedLog } from '../../logging/testSupport.js';
 import { HeartbeatFile } from './HeartbeatFile.js';
+
+/** The lines of the file. A dropped line is given without its time. */
+function linesOf(file: string): unknown[] {
+  return readFileSync(file, 'utf8').trim().split('\n').map(line => {
+    if (!line.startsWith('{')) return line;
+    const { t, ...rest } = JSON.parse(line) as { t: string };
+    expect(Number.isNaN(Date.parse(t))).toBe(false);
+    return rest;
+  });
+}
 
 describe('HeartbeatFile', () => {
   let folder: string;
@@ -54,17 +64,34 @@ describe('HeartbeatFile', () => {
     expect(file.filePaths).toEqual([`${filePath}.1`, filePath]);
   });
 
-  it('drops lines when too many wait for the card, and writes how many', async () => {
+  it('drops lines when too many wait for the card, and writes how many before the next line that it keeps', async () => {
     const file = new HeartbeatFile(filePath, undefined, 2);
     const writes = ['1', '2', '3', '4', '5'].map(line => file.append(line));
     await Promise.all(writes);
     await file.append('6');
     await file.close();
 
-    const lines = readFileSync(filePath, 'utf8').trim().split('\n');
-    expect(lines[0]).toBe('1');
-    expect(lines).toContain('6');
-    expect(lines.some(line => /"kind":"dropped","lines":\d/.test(line))).toBe(true);
+    expect(linesOf(filePath)).toEqual(['1', '2', { kind: 'dropped', lines: 3 }, '6']);
+  });
+
+  it('never drops a line that must stay, such as the stop line', async () => {
+    const file = new HeartbeatFile(filePath, undefined, 1);
+    void file.append('1');
+    void file.append('2');
+    await file.append('stop', { keep: true });
+    await file.close();
+
+    expect(linesOf(filePath)).toEqual(['1', { kind: 'dropped', lines: 1 }, 'stop']);
+  });
+
+  it('writes the count of the dropped lines when it closes', async () => {
+    const file = new HeartbeatFile(filePath, undefined, 1);
+    void file.append('1');
+    void file.append('2');
+    void file.append('3');
+    await file.close();
+
+    expect(linesOf(filePath)).toEqual(['1', { kind: 'dropped', lines: 2 }]);
   });
 
   it('does not throw when the file cannot be written, and warns only once', async () => {

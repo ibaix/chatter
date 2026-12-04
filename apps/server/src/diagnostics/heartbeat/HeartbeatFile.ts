@@ -35,18 +35,17 @@ export class HeartbeatFile {
     return [`${this.filePath}.1`, this.filePath];
   }
 
-  /** Add a line. The promise ends when the line is on the card, or when the write failed. It never rejects. */
-  append(line: string): Promise<void> {
-    if (this.pending >= this.maxPending) {
+  /**
+   * Add a line. The promise ends when the line is on the card, or when the write failed. It never rejects.
+   * With `keep`, the line is never dropped: the stop line must be in the file, so the next start knows that this run ended normally.
+   */
+  append(line: string, { keep = false }: { keep?: boolean } = {}): Promise<void> {
+    if (!keep && this.pending >= this.maxPending) {
       this.dropped++;
       return this.queue;
     }
-    this.pending++;
     // The count goes before the next line that is kept, so the file tells where the lines are missing
-    const marker = this.dropped > 0 ? `${JSON.stringify({ t: new Date().toISOString(), kind: 'dropped', lines: this.dropped })}\n` : '';
-    this.dropped = 0;
-    this.queue = this.queue.then(() => this.write(marker + line)).finally(() => { this.pending--; });
-    return this.queue;
+    return this.enqueue(this.droppedLine() + line);
   }
 
   /** The last `limitBytes` of the two files, the old file first, or '' when there is none */
@@ -54,10 +53,26 @@ export class HeartbeatFile {
     return (await readTailOfFiles(this.filePaths, limitBytes)) ?? '';
   }
 
-  /** Write the lines that wait, then close the file */
+  /** Write the lines that wait, and the count of the lines that were dropped after the last line, then close the file */
   async close(): Promise<void> {
+    const dropped = this.droppedLine();
+    if (dropped) void this.enqueue(dropped.slice(0, -1));
     await this.queue;
     await this.closeHandle();
+  }
+
+  private enqueue(text: string): Promise<void> {
+    this.pending++;
+    this.queue = this.queue.then(() => this.write(text)).finally(() => { this.pending--; });
+    return this.queue;
+  }
+
+  /** The line that tells how many lines were dropped since the last line that was kept, or '' */
+  private droppedLine(): string {
+    if (this.dropped === 0) return '';
+    const line = `${JSON.stringify({ t: new Date().toISOString(), kind: 'dropped', lines: this.dropped })}\n`;
+    this.dropped = 0;
+    return line;
   }
 
   private async write(line: string): Promise<void> {
