@@ -43,7 +43,29 @@ function startFocasWorker(): FocasWorkerPort {
 interface Waiting {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
+  /** What the thread does for this request, for the heartbeat */
+  call: string;
+  /** When the server posted the request (Date.now()) */
+  postedAt: number;
 }
+
+/** The native call that runs now on the FOCAS thread of one machine (see FocasThreads.callsInFlight) */
+export interface FocasCallInFlight {
+  /** The ID of the machine of the thread, or '' for the thread that loads the library for an upload */
+  machine: string;
+  /** connect, disconnect, initialize, cleanup, or the name of a read such as readStatus */
+  call: string;
+  /** The host of the last connect of the thread */
+  host?: string;
+  /** How long the call runs, in milliseconds */
+  ms: number;
+}
+
+/** The start or the end of a connect or a disconnect, for the heartbeat (see FocasThreads.watchCalls) */
+export type FocasCallEvent =
+  | { phase: 'start'; machine: string; call: 'connect' | 'disconnect'; host?: string }
+  /** result is 'ok', or the error text */
+  | { phase: 'end'; machine: string; call: 'connect' | 'disconnect'; host?: string; ms: number; result: string };
 
 /** What a FocasThread asks of the threads around it (FocasThreads) */
 export interface FocasThreadOwner {
@@ -53,6 +75,8 @@ export interface FocasThreadOwner {
   unloaded(thread: FocasThread): void;
   /** stop() ended the thread */
   stopped(thread: FocasThread): void;
+  /** A connect or a disconnect started or ended */
+  called?(event: FocasCallEvent): void;
 }
 
 /** A thread on its own starts the Linux FOCAS process each time it loads the library */
@@ -80,6 +104,10 @@ export class FocasThread {
   private loaded = false;
   /** stop() was called. The thread is done for good. */
   private stopped = false;
+  /** The ID of the machine of this thread, for the heartbeat */
+  machine = '';
+  /** The host of the last connect */
+  private host: string | undefined;
 
   constructor(
     private readonly startWorker: () => FocasWorkerPort = startFocasWorker,
@@ -108,9 +136,33 @@ export class FocasThread {
   /** Connect to a control. Loads the library first, when it is not loaded yet. */
   async connect(host: string, port: number, timeoutSeconds: number): Promise<FocasSession> {
     if (!this.loaded) await this.initialize();
+    this.host = host;
     const generation = this.generation;
-    const session = await this.send({ kind: 'connect', host, port, timeoutSeconds }) as number;
+    const session = await this.traced('connect', () => this.send({ kind: 'connect', host, port, timeoutSeconds })) as number;
     return new FocasSession(this, session, generation);
+  }
+
+  /** The request that the thread runs now (the oldest one that waits for its answer), or null when the thread is idle */
+  callInFlight(now = Date.now()): FocasCallInFlight | null {
+    const oldest = this.waiting.values().next();
+    if (oldest.done) return null;
+    return { machine: this.machine, call: oldest.value.call, ...(this.host !== undefined && { host: this.host }), ms: now - oldest.value.postedAt };
+  }
+
+  /** @internal Used by FocasSession and connect: tell the owner when a connect or a disconnect starts and ends */
+  async traced<Value>(call: 'connect' | 'disconnect', run: () => Promise<Value>): Promise<Value> {
+    const { machine, host } = this;
+    const tell = (event: FocasCallEvent) => this.owner.called?.(event);
+    tell({ phase: 'start', machine, call, host });
+    const startedAt = Date.now();
+    try {
+      const value = await run();
+      tell({ phase: 'end', machine, call, host, ms: Date.now() - startedAt, result: 'ok' });
+      return value;
+    } catch (error) {
+      tell({ phase: 'end', machine, call, host, ms: Date.now() - startedAt, result: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
   }
 
   /**
@@ -146,8 +198,9 @@ export class FocasThread {
     if (this.stopped) return Promise.reject(new FocasThreadStoppedError('The FOCAS thread stopped'));
     const worker = this.runningWorker();
     const id = this.nextId++;
+    const call = command.kind === 'read' ? command.read : command.kind;
     return new Promise((resolve, reject) => {
-      this.waiting.set(id, { resolve, reject });
+      this.waiting.set(id, { resolve, reject, call, postedAt: Date.now() });
       worker.postMessage({ ...command, id });
     });
   }
@@ -198,7 +251,8 @@ export class FocasSession {
   ) {}
 
   disconnect(): Promise<void> {
-    return this.thread.sendFor(this.generation, { kind: 'disconnect', session: this.session }).then(() => undefined);
+    return this.thread.traced('disconnect', () => this.thread.sendFor(this.generation, { kind: 'disconnect', session: this.session }))
+      .then(() => undefined);
   }
 
   readStatus(): Promise<FocasStatus> {
@@ -276,6 +330,7 @@ export class FocasThreads implements FocasLoader {
   private starting: Promise<void> | null = null;
   /** The thread that loaded the library for initialize(), kept for the next machine */
   private spare: FocasThread | null = null;
+  private readonly callWatchers = new Set<(event: FocasCallEvent) => void>();
 
   constructor(private readonly startWorker: () => FocasWorkerPort = startFocasWorker) {}
 
@@ -299,10 +354,22 @@ export class FocasThreads implements FocasLoader {
   }
 
   /** A thread for one machine. It starts at its first call. Stop it when the machine is removed. */
-  thread(): FocasThread {
+  thread(machine = ''): FocasThread {
     const thread = this.spare ?? this.newThread();
     this.spare = null;
+    thread.machine = machine;
     return thread;
+  }
+
+  /** The native call that runs now on each thread. An idle thread is not in the list. */
+  callsInFlight(now = Date.now()): FocasCallInFlight[] {
+    return [...this.threads].flatMap(thread => thread.callInFlight(now) ?? []);
+  }
+
+  /** Tell `watcher` each start and end of a connect or a disconnect. Returns a function that stops it. */
+  watchCalls(watcher: (event: FocasCallEvent) => void): () => void {
+    this.callWatchers.add(watcher);
+    return () => { this.callWatchers.delete(watcher); };
   }
 
   /** Stop every thread, with no cleanup */
@@ -346,6 +413,15 @@ export class FocasThreads implements FocasLoader {
         this.threads.delete(stopped);
         this.loadedThreads.delete(stopped);
         if (this.spare === stopped) this.spare = null;
+      },
+      called: event => {
+        for (const watcher of this.callWatchers) {
+          try {
+            watcher(event);
+          } catch (error) {
+            log.warn('A watcher of the FOCAS calls failed', { error });
+          }
+        }
       },
     });
     this.threads.add(thread);

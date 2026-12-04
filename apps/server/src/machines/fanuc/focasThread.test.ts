@@ -419,6 +419,87 @@ describe('FocasThreads', () => {
     });
   });
 
+  describe('the calls in flight, for the heartbeat', () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('tells the call that runs now on each thread, its machine, its host and how long it runs', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: 1_000 });
+      const { threads, workers } = threadsWithFakeWorkers();
+      const quick = await threads.thread('quick').connect('10.0.0.2', 8193, 10);
+      const slow = await threads.thread('slow').connect('10.0.0.1', 8193, 10);
+      expect(threads.callsInFlight()).toEqual([]);
+
+      workers[1].held = true;
+      const read = slow.readStatus();
+      vi.setSystemTime(3_500);
+
+      expect(threads.callsInFlight()).toEqual([{ machine: 'slow', call: 'readStatus', host: '10.0.0.1', ms: 2_500 }]);
+      workers[1].release();
+      await read;
+      await quick.readStatus();
+      expect(threads.callsInFlight()).toEqual([]);
+    });
+
+    it('tells the connect that waits for a control that does not answer', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+      const { threads, workers } = threadsWithFakeWorkers();
+      const thread = threads.thread('m1');
+      await thread.initialize();
+      workers[0].held = true;
+      const connecting = thread.connect('192.168.0.101', 8193, 10);
+      vi.setSystemTime(9_000);
+
+      expect(threads.callsInFlight()).toEqual([{ machine: 'm1', call: 'connect', host: '192.168.0.101', ms: 9_000 }]);
+      workers[0].release();
+      await connecting;
+    });
+
+    it('tells the start and the end of each connect and disconnect, with the time and the result', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: 0 });
+      const { threads, workers } = threadsWithFakeWorkers();
+      const events: unknown[] = [];
+      const stop = threads.watchCalls(event => events.push(event));
+      const thread = threads.thread('m1');
+      await thread.initialize();
+      workers[0].held = true;
+      const connecting = thread.connect('10.0.0.1', 8193, 10);
+      vi.setSystemTime(40);
+      workers[0].release();
+      const session = await connecting;
+      await session.readStatus();
+      await session.disconnect();
+      stop();
+      await (await thread.connect('10.0.0.1', 8193, 10)).disconnect();
+
+      expect(events).toEqual([
+        { phase: 'start', machine: 'm1', call: 'connect', host: '10.0.0.1' },
+        { phase: 'end', machine: 'm1', call: 'connect', host: '10.0.0.1', ms: 40, result: 'ok' },
+        { phase: 'start', machine: 'm1', call: 'disconnect', host: '10.0.0.1' },
+        { phase: 'end', machine: 'm1', call: 'disconnect', host: '10.0.0.1', ms: 0, result: 'ok' },
+      ]);
+    });
+
+    it('tells a failed connect with its error', async () => {
+      const { threads, workers } = threadsWithFakeWorkers();
+      const events: { result?: string }[] = [];
+      threads.watchCalls(event => events.push(event));
+      const thread = threads.thread('m1');
+      await thread.initialize();
+      workers[0].held = true;
+      const connecting = thread.connect('10.0.0.1', 8193, 10);
+      workers[0].emit('exit', 1);
+
+      await expect(connecting).rejects.toThrow('exit code 1');
+      expect(events.at(-1)?.result).toBe('The FOCAS thread stopped (exit code 1)');
+    });
+
+    it('does not stop the calls when a watcher throws', async () => {
+      const { threads } = threadsWithFakeWorkers();
+      threads.watchCalls(() => { throw new Error('broken watcher'); });
+      await expect(threads.thread('m1').connect('10.0.0.1', 8193, 10)).resolves.toBeDefined();
+    });
+  });
+
   it('stops every thread', async () => {
     const { threads, workers } = threadsWithFakeWorkers();
     await threads.thread().connect('a', 8193, 10);
