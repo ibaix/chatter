@@ -178,7 +178,7 @@ export class FanucConnector extends BaseMachineConnector {
 
       this.disconnect();
       const disconnects = this.disconnects;
-      this.thread ??= focasThreads.thread();
+      this.thread ??= focasThreads.thread(this.id);
       const session = await this.thread.connect(this.host, this.focasPort, this.connectionTimeoutSeconds);
       await this.readControlInfo(session);
       if (disconnects !== this.disconnects) {

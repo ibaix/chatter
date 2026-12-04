@@ -75,6 +75,7 @@ To keep them, copy `apps/server/.env.example` to `apps/server/.env`.
 | `VMALERT_URL` | `http://localhost:8880` | Where the server tells vmalert to read the rules again |
 | `TRUST_PROXY` | not set | The reverse proxy addresses to trust (see [HTTPS and proxy](../guide/https.md)) |
 | `LOG_FILE` | on | `off` keeps the log only in memory and in the console, not in `logs/chatter.log` next to the database (see [Diagnostics](../guide/diagnostics.md#server-log)) |
+| `HEARTBEAT` | on | `detailed` writes a heartbeat line each 2 seconds, not each 30 seconds. `off` writes no heartbeat (see [Heartbeat](../guide/diagnostics.md#heartbeat)) |
 | `TWILIO_API_URL` | `https://api.twilio.com` | For development only: the address of a fake Twilio (see [Fake notifications](./fake-machines.md#fake-notifications)). Chatter sends the auth token there, so it takes only `https://`, or `http://` on this computer (`127.0.0.1`, `localhost`) |
 
 The Docker image sets `CHATTER_VERSION`, the version that the app shows.

@@ -42,6 +42,7 @@ import { createLogger } from './logging/logger.js';
 import { ConnectionLog } from './logging/ConnectionLog.js';
 import { startServerLog } from './logging/startServerLog.js';
 import { writeAudit } from './logging/audit.js';
+import { FlightRecorder, sqliteHeartbeatSettingStore } from './diagnostics/heartbeat/FlightRecorder.js';
 
 const log = createLogger('server');
 
@@ -134,6 +135,13 @@ async function start(): Promise<void> {
     const updateFolder = UpdateFolder.fromEnvironment();
     await updateFolder.removeLeftovers();
     const version = chatterVersion();
+    // The heartbeat: a line of health values each 30 seconds in data/flight, forced to the card, so it survives a power cut.
+    // It starts before the machines connect, and logs how the last run ended.
+    const heartbeat = FlightRecorder.forDataFolder(dataFolder(), {
+      version, store: sqliteHeartbeatSettingStore(settings), environment: process.env,
+      focas: focasThreads, focasCalls: () => focasThreads.callsInFlight(),
+    });
+    await heartbeat.start();
     // The backup and restore of the history of one machine. A backup or a restore that a stop cut off leaves files.
     const historyBackup = new HistoryBackup({
       folder: historyBackupFolder(), history: new VictoriaHistory(VICTORIA_METRICS_URL), statePeriods, alertRules, version,
@@ -149,7 +157,7 @@ async function start(): Promise<void> {
     const updates = new UpdateService(updateFolder, version, releases);
     const app = createApp({
       poller, auth, accounts, history, statePeriods, alerts, alertRules, proxySettings, loginLog: new LoginLog(getDb()), version, updates,
-      notifications, serverLog, connections, historyBackup,
+      notifications, serverLog, connections, historyBackup, heartbeat,
       historyHealthUrls: { victoriaMetrics: `${VICTORIA_METRICS_URL}/health`, vmalert: `${VMALERT_URL}/health` },
     });
     if (WEB_DIR) app.route('/', webAppRoutes(WEB_DIR));
@@ -189,6 +197,7 @@ async function start(): Promise<void> {
         log.error('Could not end the open machine states', { error });
       }
       await focasStopped;
+      await heartbeat.stop();
       await closeDatabase();
       await serverLog.close();
       server.close(() => process.exit(0));

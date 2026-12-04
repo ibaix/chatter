@@ -32,6 +32,8 @@ export interface BundleSources {
   historyHealthUrls: Record<string, string>;
   /** The folder of the database, for the free space */
   dataFolder: () => string;
+  /** The heartbeat files (see diagnostics/heartbeat), the old one first */
+  heartbeatFiles?: () => string[];
   fetch?: typeof globalThis.fetch;
   now?: () => Date;
 }
@@ -65,6 +67,9 @@ async function bundleEntries(sources: BundleSources, now: Date): Promise<TarEntr
     { name: 'log/recent.log', text: serverLog.buffer.text() },
     ...serverLog.filePaths.map(filePath => ({ name: `log/${path.basename(filePath)}`, filePath })),
     ...(serverLog.audit?.filePaths ?? []).map(filePath => ({ name: `log/${path.basename(filePath)}`, filePath })),
+    // A file that is not there (a normal computer, or an older card image) is left out of the tar
+    ...(sources.heartbeatFiles?.() ?? []).map(filePath => ({ name: `heartbeat/${path.basename(filePath)}`, filePath })),
+    ...updates.previousBootLogPaths().map(filePath => ({ name: `pi/${path.basename(filePath)}`, filePath })),
   ];
 }
 
@@ -77,6 +82,9 @@ history-health.json   the answers of VictoriaMetrics and vmalert
 update/               the files of the update helper of the Pi card (if there is one)
 log/                  the server log: the last lines in memory, and the log files (secrets are hidden)
 log/audit.log         the audit log: each change, with the user, the route and the address, and each login try
+heartbeat/            the heartbeat: one line of health values each 30 seconds (or 2 seconds), forced to the card
+pi/previous-boot.log  the Pi card: the end of the system journal of the last start of the Pi (the kernel, the
+                      network, and the health line of the Pi each 30 seconds). previous-boot.log.1 is the start before.
 `;
 
 /** The value, or the reason why it could not be read */

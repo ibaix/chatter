@@ -1,0 +1,15 @@
+[Unit]
+Description=Write the health of the Pi (power, network adapters, memory, load) to the journal each 30 seconds
+After=systemd-journald.service
+
+[Service]
+# Each line goes to the journal. journald-chatter.conf keeps the journal on the card, and writes it to the card
+# within 5 seconds, so the lines from just before a power cut stay. Read them: journalctl -u chatter-pi-health
+ExecStart=/opt/chatter/pi-health.sh record
+Restart=always
+RestartSec=10
+# The kernel stops this process last when the memory is full, so the lines go on until the end
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

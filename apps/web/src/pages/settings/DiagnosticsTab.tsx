@@ -6,6 +6,7 @@ import { DocsLink } from '../../components/ui/DocsLink';
 import { Notice } from '../../components/ui/Notice';
 import { Panel } from '../../components/ui/Panel';
 import { formatDateTime } from '../../utils/formatters';
+import { HeartbeatPanel } from './HeartbeatPanel';
 import { HelperLogPanel } from './HelperLogPanel';
 import { LogPanel } from './LogPanel';
 import type { MachineName } from './notificationLabels';
@@ -14,7 +15,7 @@ import { useRestartWait, type RestartPhase } from './useRestartWait';
 import { useServerReport } from './useServerReport';
 
 /**
- * Settings > Diagnostics: the facts of this computer, the server log, the support bundle, and the restarts.
+ * Settings > Diagnostics: the facts of this computer, the server log, the support bundle, the heartbeat, and the restarts.
  * With these, nobody needs SSH to find a problem.
  */
 export function DiagnosticsTab({ machines }: { machines: MachineName[] }) {
@@ -35,6 +36,7 @@ export function DiagnosticsTab({ machines }: { machines: MachineName[] }) {
       <ComputerPanel facts={facts} />
       <RestartPanel facts={facts} phase={restart.phase} isBusy={isChanging} error={changeError} onRestart={ask} />
       <LogPanel machines={machines} />
+      <HeartbeatPanel />
       {facts.isPiCard && <HelperLogPanel />}
       <p className="m-0 text-sm text-zinc-300">
         To read more, see <DocsLink page="guide/diagnostics">Diagnostics</DocsLink> in the Chatter docs.
