@@ -11,6 +11,7 @@ import {
   type NetworkInfo,
   type UpdateStatus,
 } from '@local-chatter/shared';
+import { readTailOfFiles } from '../logging/fileTail.js';
 
 /** Where the Pi card mounts the update folder in the Chatter container */
 export const DEFAULT_UPDATE_FOLDER = '/app/update';
@@ -77,10 +78,7 @@ export class UpdateFolder {
 
   /** The last lines of the helper log (the old file first), or null when there is none (an older card image) */
   async helperLog(limitBytes = HELPER_LOG_LIMIT_BYTES): Promise<string | null> {
-    const parts = await Promise.all([`${HELPER_LOG_NAME}.1`, HELPER_LOG_NAME].map(name => readTail(path.join(this.folder, name), limitBytes)));
-    if (parts.every(part => part === null)) return null;
-    const text = parts.map(part => part ?? '').join('');
-    return text.length > limitBytes ? text.slice(text.length - limitBytes) : text;
+    return readTailOfFiles([`${HELPER_LOG_NAME}.1`, HELPER_LOG_NAME].map(name => path.join(this.folder, name)), limitBytes);
   }
 
   /** Ask the helper to check, install, or restart the Pi. The helper sees the request only when it is whole. */
@@ -149,21 +147,6 @@ export class UpdateFolder {
     const stats = await fs.stat(file).catch(() => null);
     if (!stats?.isFile() || stats.size > JSON_FILE_LIMIT_BYTES) return null;
     return fs.readFile(file, 'utf8').catch(() => null);
-  }
-}
-
-/** The last `limitBytes` of a file, so a large file never fills the memory. Null when the file is not there. */
-async function readTail(file: string, limitBytes: number): Promise<string | null> {
-  const handle = await fs.open(file, 'r').catch(() => null);
-  if (!handle) return null;
-  try {
-    const { size } = await handle.stat();
-    const length = Math.min(size, limitBytes);
-    const buffer = Buffer.alloc(length);
-    await handle.read(buffer, 0, length, size - length);
-    return buffer.toString('utf8');
-  } finally {
-    await handle.close();
   }
 }
 
