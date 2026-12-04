@@ -71,4 +71,43 @@ describe('summarizePreviousRun', () => {
       lastLineAt: '2026-12-04T10:00:30.000Z', lastHeartbeatAt: '2026-12-04T10:00:30.000Z', focasInFlight: 'none',
     });
   });
+
+  it('does not give the values of a heartbeat from before the last start', () => {
+    const stop = line({ t: '2026-12-04T10:01:00.000Z', kind: 'stop', boot: '11111111' });
+    const startAgain = line({ t: '2026-12-04T10:02:00.000Z', kind: 'start', boot: '11111111', bootId: BOOT_1, version: '1.8.4' });
+    const summary = summarizePreviousRun([beat, stop, startAgain].join('\n'), BOOT_1, NOW);
+
+    expect(summary).toEqual({
+      level: 'warn',
+      message: 'Chatter restarted after the last heartbeat with no normal stop, but the computer did not restart',
+      context: { computerRestarted: false, lastLineAt: '2026-12-04T10:02:00.000Z' },
+    });
+  });
+
+  it('leaves out each value of the wrong type, and does not throw', () => {
+    const broken = line({
+      t: '2026-12-04T10:00:30.000Z', kind: 'beat', boot: 7, sysUp: '95', memAvailableKb: 'low', underVoltage: 'yes',
+      load: 'high', cpuTempC: null, rssKb: [1], loopMaxMs: {}, focas: 'none',
+    });
+    const summary = summarizePreviousRun(broken, BOOT_1, NOW);
+    expect(summary).toEqual({
+      level: 'warn',
+      message: 'Chatter did not stop normally after the last heartbeat',
+      context: { lastLineAt: '2026-12-04T10:00:30.000Z', lastHeartbeatAt: '2026-12-04T10:00:30.000Z' },
+    });
+  });
+
+  it('leaves out a load that is not three numbers, and a FOCAS call that is not whole', () => {
+    const odd = line({
+      t: '2026-12-04T10:00:30.000Z', kind: 'beat', load: [1, 'x', 2],
+      focas: [null, 'connect', { machine: 'fanuc_1' }, { machine: 'fanuc_2', call: 'readStatus', ms: 1500 }],
+    });
+    expect(summarizePreviousRun(odd, null, NOW)?.context).toEqual({
+      lastLineAt: '2026-12-04T10:00:30.000Z', lastHeartbeatAt: '2026-12-04T10:00:30.000Z', focasInFlight: 'fanuc_2 readStatus (1.5 s)',
+    });
+  });
+
+  it('skips a line whose time is not text, or that is not an object', () => {
+    expect(summarizePreviousRun('{"t":5,"kind":"stop"}\n[1,2]\n', BOOT_1, NOW)).toBeNull();
+  });
 });

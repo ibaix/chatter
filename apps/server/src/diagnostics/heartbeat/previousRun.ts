@@ -31,6 +31,7 @@ export interface PreviousRunSummary {
  * or cut it, so the summary uses the last line that is whole JSON.
  * When the boot ID of the last line is not the boot ID now, the whole computer restarted (a power cut, a crash of the
  * computer, or a reboot). Else only Chatter restarted.
+ * The file can be from an older or newer version of Chatter, or be damaged, so each value of the wrong type is left out.
  */
 export function summarizePreviousRun(
   tail: string, bootId: string | null, now: number, computerUptimeSeconds?: number,
@@ -45,7 +46,9 @@ export function summarizePreviousRun(
     return { level: 'info', message: 'The last run of Chatter stopped normally', context: { ...restarted, lastLineAt: last.t } };
   }
 
-  const beat = lines.filter(line => line.kind === 'beat').at(-1);
+  // A heartbeat from before the last start belongs to an earlier run
+  const lastStart = lines.map(line => line.kind).lastIndexOf('start');
+  const beat = lines.slice(lastStart + 1).filter(line => line.kind === 'beat').at(-1);
   const computerStartedAt = restarted.computerRestarted && computerUptimeSeconds !== undefined
     ? new Date(now - computerUptimeSeconds * 1000).toISOString()
     : undefined;
@@ -85,12 +88,45 @@ function describeCalls(calls: FocasCallInFlight[]): string {
 
 function parseLine(text: string): HeartbeatLine | null {
   if (!text.startsWith('{')) return null;
+  let value: unknown;
   try {
-    const value = JSON.parse(text) as unknown;
-    return value !== null && typeof value === 'object' && typeof (value as HeartbeatLine).t === 'string' ? value as HeartbeatLine : null;
+    value = JSON.parse(text);
   } catch {
     return null;
   }
+  if (!isRecord(value) || typeof value.t !== 'string') return null;
+  return {
+    t: value.t,
+    kind: stringOf(value.kind),
+    boot: stringOf(value.boot),
+    sysUp: numberOf(value.sysUp),
+    memAvailableKb: numberOf(value.memAvailableKb),
+    underVoltage: typeof value.underVoltage === 'boolean' ? value.underVoltage : undefined,
+    load: Array.isArray(value.load) && value.load.length === 3 && value.load.every(item => numberOf(item) !== undefined)
+      ? value.load as number[]
+      : undefined,
+    cpuTempC: numberOf(value.cpuTempC),
+    rssKb: numberOf(value.rssKb),
+    loopMaxMs: numberOf(value.loopMaxMs),
+    focas: Array.isArray(value.focas) ? value.focas.filter(isCall) : undefined,
+  };
+}
+
+function isCall(value: unknown): value is FocasCallInFlight {
+  return isRecord(value) && typeof value.machine === 'string' && typeof value.call === 'string' && numberOf(value.ms) !== undefined
+    && (value.host === undefined || typeof value.host === 'string');
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function stringOf(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function numberOf(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 function definedOnly(value: LogContext): LogContext {
