@@ -42,7 +42,7 @@ jobs:
       # A release build pushes the parts first and tags the image after. "older-than" keeps the parts of a release
       # that is still building, because another Docker run can start this cleanup at the same time.
       - name: Delete the edge and untagged images
-        uses: dataaxiom/ghcr-cleanup-action@d52806a0dc70b430571a37da1fde39733ffd640f # v1.2.2
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
           package: chatter
           delete-tags: edge
