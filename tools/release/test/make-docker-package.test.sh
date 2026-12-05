@@ -123,6 +123,9 @@ image $(repo_image victoriametrics/vmalert) platform linux/amd64"
   check "README.txt tells how to start Chatter" grep -qF "docker compose up -d" "$folder/README.txt"
   check "the package has no .env, so an update does not replace the .env of the user" test ! -e "$folder/.env"
   check "README.txt tells to keep the .env file in an update" grep -qF 'Do you have a ".env" file? Keep it in the "chatter" folder' "$folder/README.txt"
+  check "README.txt opens Chatter with no port" grep -qF "Open http://localhost. From another computer, use http://<this computer's IP>." "$folder/README.txt"
+  check "README.txt does not tell users to open port 3001" bash -c '! grep -qE "Open http://[^ ]*:3001" "$1"' _ "$folder/README.txt"
+  check "README.txt tells how to move port 80" grep -qF "CHATTER_WEB_PORT=8080" "$folder/README.txt"
 }
 
 test_names_64_bit_arm_in_the_readme() {
