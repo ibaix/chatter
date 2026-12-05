@@ -93,7 +93,7 @@ To update Chatter on the Pi, see [Update Chatter](../guide/update.md).
 
 The Pi card opens Chatter on two ports: port 80 and port 3001. Port 80 is the usual port of a web page, so the address needs no port number, for example `http://chatter.local`. The address with `:3001` also works, for example `http://chatter.local:3001`. Keep port 3001 open, because these use it:
 
-- Old bookmarks.
+- A bookmark with `:3001`.
 - **Find machines** looks for other Chatter servers on port 3001 (see [Diagnostics](../guide/diagnostics.md)).
 - The update helper checks Chatter at `127.0.0.1:3001` after an update.
 - A **Chatter address for links** with `:3001` in the notification settings (see [Notifications](../guide/notifications.md)).
@@ -105,13 +105,15 @@ The file `/opt/chatter/docker-compose.override.yml` on the card opens port 80. A
 - Change the file by hand. On the Pi (over SSH, or with a keyboard), run `sudo nano /opt/chatter/docker-compose.override.yml`. Under the line `chatterbox:`, add these two lines, with the same spaces at the start:
   ```yaml
       ports:
-        - "80:3001"
+        - "${CHATTER_BIND_ADDRESS:-}${CHATTER_BIND_ADDRESS:+:}80:3001"
   ```
   Save the file. Then run `cd /opt/chatter` and `sudo docker compose up -d`.
 
   Did you limit port 3001 with a `DOCKER-USER` rule? Then add the same rule for port 80, with `80` in place of `3001`. A rule for port 3001 does not stop port 80. See [Limit who can reach Chatter](../security.md#limit-who-can-reach-chatter).
 
 Chatter on a computer (Docker) opens only port 3001. On a computer, another program often uses port 80.
+
+Do not install a different program that uses port 80 on the Pi, for example a web server. If that program holds port 80, Chatter does not start on the Pi, also not on port 3001. For a reverse proxy on the Pi, first remove port 80 from Chatter (see [Use HTTPS](../guide/https.md)).
 
 **Turn off Chatter:** on the Pi (over SSH, or with a keyboard), run `sudo shutdown -h now`. When the green light stops blinking, disconnect the power. A red light can stay on.
 Your data stays on the card, and Chatter starts again by itself when the Pi gets power.
