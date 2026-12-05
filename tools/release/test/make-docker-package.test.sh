@@ -124,8 +124,19 @@ image $(repo_image victoriametrics/vmalert) platform linux/amd64"
   check "the package has no .env, so an update does not replace the .env of the user" test ! -e "$folder/.env"
   check "README.txt tells to keep the .env file in an update" grep -qF 'Do you have a ".env" file? Keep it in the "chatter" folder' "$folder/README.txt"
   check "README.txt opens Chatter with no port" grep -qF "Open http://localhost. From another computer, use http://<this computer's IP>." "$folder/README.txt"
-  check "README.txt does not tell users to open port 3001" bash -c '! grep -qE "Open http://[^ ]*:3001" "$1"' _ "$folder/README.txt"
+  check "README.txt exists, so the next check cannot pass on a missing file" test -f "$folder/README.txt"
+  check "README.txt gives no address with :3001, so users open Chatter with no port" \
+    bash -c '! grep -qF ":3001" "$1"' _ "$folder/README.txt"
   check "README.txt tells how to move port 80" grep -qF "CHATTER_WEB_PORT=8080" "$folder/README.txt"
+  check "README.txt adds the line to an existing .env, or makes the file" \
+    grep -qF 'Add this line to the file ".env" in this "chatter" folder. If the file does not exist, make it.' "$folder/README.txt"
+  check "README.txt warns that the name on Windows is .env, not .env.txt" grep -qF '".env.txt"' "$folder/README.txt"
+  check "README.txt says port 80 is not available, and tells the user to read the error" \
+    grep -qF "Port 80 is not available" "$folder/README.txt"
+  check "README.txt names the error texts of a port that is not available" \
+    grep -qF "address already in use" "$folder/README.txt"
+  check "README.txt does not say that another program always holds port 80" \
+    bash -c '! grep -qF "Then another program uses port 80" "$1"' _ "$folder/README.txt"
 }
 
 test_names_64_bit_arm_in_the_readme() {
