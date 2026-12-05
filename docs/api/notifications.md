@@ -85,5 +85,5 @@ Each message is `{ id, channelId, alertId, kind, machineId, severity, text, stat
 | GET | `/api/notification-settings` | `{ linkBaseUrl, timeZone }` |
 | PUT | `/api/notification-settings` | Save them, and get the saved settings back. Empty text or `null` means not set. A wrong value gets `400` |
 
-- `linkBaseUrl`: the address that people use to open Chatter, for example `http://chatter.local` (Pi card) or `http://192.168.1.20:3001` (Docker on a computer). It must start with `http://` or `https://`, with no user name or password. With `null`, the messages have no link.
+- `linkBaseUrl`: the address that people use to open Chatter, for example `http://chatter.local` or `http://192.168.1.20`. It must start with `http://` or `https://`, with no user name or password. With `null`, the messages have no link.
 - `timeZone`: a time zone name, for example `America/Chicago`. With `null`, the times in the messages are in UTC.

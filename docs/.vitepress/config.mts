@@ -13,7 +13,7 @@ export default defineConfig({
   cleanUrls: true,
   lastUpdated: true,
   srcExclude: ['**/README.md'],
-  // http://localhost:3001 and the like are correct links for the reader's own computer.
+  // http://localhost and the like are correct links for the reader's own computer.
   ignoreDeadLinks: 'localhostLinks',
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }]],
 

@@ -29,7 +29,7 @@ The message starts with `CRITICAL` or `WARNING` when an alert starts (`ALERT` wh
 
 The **Message settings** panel is at the bottom of the tab.
 
-- **Chatter address for links:** the address that people type to open Chatter, for example `http://chatter.local` on the Pi card, or `http://192.168.1.20:3001` with Docker on a computer. Each message then ends with a link to the machine page, or to Chatter when the message is not about one machine. Leave it empty to send no link.
+- **Chatter address for links:** the address that people type to open Chatter, for example `http://chatter.local` or `http://192.168.1.20`. Each message then ends with a link to the machine page, or to Chatter when the message is not about one machine. Leave it empty to send no link.
 - **Time zone:** the time zone of the shop, for example `America/Chicago`. The times in the messages use it. When an admin opens the **Notifications** tab for the first time, Chatter saves the time zone of the browser. To use another time zone, type it and click **Save settings**. Without a time zone, the messages use UTC and say "UTC", and the panel shows **No time zone is saved**.
 
 ## Add a channel

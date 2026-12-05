@@ -1,6 +1,6 @@
 # Chatter: one image with the server and the web app.
 # Build and start it with:  docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
-# Then open http://localhost:3001
+# Then open http://localhost (port 80). The container listens on port 3001.
 
 # The image runs on these processors: linux/amd64, linux/arm64, and linux/arm/v7 (32-bit Raspberry Pi OS).
 

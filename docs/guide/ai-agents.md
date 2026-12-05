@@ -39,7 +39,7 @@ To test an alert query, the `alert-query` skill needs an Admin login. With a Vie
 The agent asks you to set the login in the terminal, so that the password does not go in the chat:
 
 ```bash
-export CHATTER_URL=http://<chatter address>:3001
+export CHATTER_URL=http://<chatter address>
 export CHATTER_USERNAME=<the Viewer account>
 read -rs CHATTER_PASSWORD && export CHATTER_PASSWORD
 ```

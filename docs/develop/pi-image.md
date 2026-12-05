@@ -188,7 +188,7 @@ All paths are in `tools/pi-image/`.
 - `in-pi/update-chatter.sh`: the update helper. It checks and installs signed update files, and rolls back when an install fails
 - `in-pi/chatter-update.path`, `in-pi/chatter-update.service`: start the update helper when Chatter writes a request
 - `in-pi/chatter-facts.timer`, `in-pi/chatter-facts.service`: write `network.json` again each 10 minutes
-- `in-pi/docker-compose.override.yml`: gives the Chatter container the update folder, and publishes port 80 next to port 3001 (card only). An update does not change this file, so an older card keeps only port 3001.
+- `in-pi/docker-compose.override.yml`: gives the Chatter container the update folder (card only). It publishes no port: `docker-compose.yml` publishes ports 80 and 3001. An update does not change this file.
 - `in-pi/pi-health.sh`, `in-pi/chatter-pi-health.service`, `in-pi/chatter-boot-log.service`, `in-pi/journald-chatter.conf`: the health recorder and the persistent journal (see [The health of the Pi](#the-health-of-the-pi))
 - `in-pi/update-keys/`: the public keys for update files (`<keyId>.pub`). `chatter-2026.pub` is the release key.
 - `test/load-images.test.sh`: tests for `in-pi/load-images.sh`. Run it with `tools/pi-image/test/load-images.test.sh`.

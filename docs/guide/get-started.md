@@ -4,7 +4,7 @@
 
 Open Chatter in a browser. On the first visit, Chatter asks for a username and a password. This first account is an **Admin**. The password must have at least 8 characters. It cannot be the username or a common password.
 
-Open Chatter at a local address for this step: the IP address (for example `http://192.168.1.20` on the Pi card, or `http://192.168.1.20:3001` with Docker on a computer), `localhost`, a name that ends with `.local`, or a name with no dot (for example `chatter`). At a different name, Chatter refuses the setup (see [Security](../security.md)).
+Open Chatter at a local address for this step: the IP address (for example `http://192.168.1.20`), `localhost`, a name that ends with `.local`, or a name with no dot (for example `chatter`). At a different name, Chatter refuses the setup (see [Security](../security.md)).
 
 ::: danger Warning:
 Do this at once. Until then, anyone who opens Chatter can make the Admin.

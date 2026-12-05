@@ -12,7 +12,7 @@ Chatter keeps the history of each machine for 1 year. You read it through the AP
 Chatter has an HTTP API that takes HTTP Basic logins (docs: https://toolpath.github.io/chatter/api/). Ask the user to make a Viewer account for you in **Settings > Users and roles**, then set these in the terminal, so the password does not go in the chat:
 
 ```bash
-export CHATTER_URL=http://<chatter address>:3001
+export CHATTER_URL=http://<chatter address>
 export CHATTER_USERNAME=<the Viewer account>
 read -rs CHATTER_PASSWORD && export CHATTER_PASSWORD
 ```
