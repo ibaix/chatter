@@ -189,12 +189,39 @@ describe('closed ports', () => {
 
   // Only the Pi card publishes port 80, so a user can open http://chatter.local. On a shared computer, another
   // program often uses port 80, so docker-compose.yml and the Docker packages publish only port 3001.
+  // Port 80 uses the host address of port 3001, so CHATTER_BIND_ADDRESS=127.0.0.1 (a proxy on the Pi) closes both.
   const piOverride = 'tools/pi-image/in-pi/docker-compose.override.yml';
+  const port80 = '${CHATTER_BIND_ADDRESS:-}${CHATTER_BIND_ADDRESS:+:}80:3001';
   it.each(composeFiles)('publishes host port 80 in %s only for chatterbox in the Pi override, and only to port 3001', file => {
     const onPort80 = portsOf(file)
       .filter(({ port }) => environmentsOf(port).some(environment => publishedPorts(port, environment).includes(80)))
       .map(named);
-    expect(onPort80).toEqual(file === piOverride ? ['chatterbox: "80:3001"'] : []);
+    expect(onPort80).toEqual(file === piOverride ? [`chatterbox: ${JSON.stringify(port80)}`] : []);
+  });
+
+  // The update helper checks Chatter at 127.0.0.1:3001, so host port 3001 must go to port 3001 of Chatter.
+  const mainChatterPorts = compose('docker-compose.yml').services.chatterbox.ports ?? [];
+  it('publishes host port 3001 to port 3001 of chatterbox in docker-compose.yml', () => {
+    const to3001 = mainChatterPorts.filter(port => publishedPorts(port).includes(3001));
+    expect(to3001).toHaveLength(1);
+    expect(portsOpened(to3001[0]).containerPorts).toEqual([3001]);
+  });
+
+  it('opens port 80 of the Pi card on the same host address as port 3001, with and without the variable', () => {
+    const port3001 = mainChatterPorts.find(port => publishedPorts(port).includes(3001));
+    const overridePort80 = (compose(piOverride).services.chatterbox.ports ?? []).find(port => publishedPorts(port).includes(80));
+    expect(port3001).toBeDefined();
+    expect(overridePort80).toBeDefined();
+    for (const environment of [{}, ...values.map(value => ({ CHATTER_BIND_ADDRESS: value }))]) {
+      expect(portsOpened(overridePort80!, environment).hostIp).toBe(portsOpened(port3001!, environment).hostIp);
+    }
+    expect(portsOpened(overridePort80!, { CHATTER_BIND_ADDRESS: '127.0.0.1' }).hostIp).toBe('127.0.0.1');
+  });
+
+  // "!override" or "!reset" on "ports:" replaces the ports of docker-compose.yml, so port 3001 closes on the Pi card,
+  // and the update helper cannot reach Chatter.
+  it('adds to the ports of docker-compose.yml in the Pi override, and does not replace them', () => {
+    expect(read(piOverride)).not.toMatch(/!(override|reset)\b/);
   });
 });
 

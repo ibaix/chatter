@@ -53,9 +53,24 @@ run_as_node() {
     "${options[@]}" "$NODE_IMAGE" sh -c "$1" > /dev/null 2>&1
 }
 
+# Prints the merged config of docker-compose.yml and the override file. CHATTER_BIND_ADDRESS is not set, and Compose
+# reads no ".env" file, so the shell or a ".env" of the developer cannot change the result.
 compose_config() {
-  docker compose --project-directory "$REPO_ROOT" \
+  env -u CHATTER_BIND_ADDRESS docker compose --project-directory "$REPO_ROOT" --env-file /dev/null \
     --file "$REPO_ROOT/docker-compose.yml" --file "$OVERRIDE" config "$@" 2> /dev/null
+}
+
+# As compose_config, but with CHATTER_BIND_ADDRESS set to $1.
+compose_config_with_bind_address() {
+  local address="$1"
+  shift
+  CHATTER_BIND_ADDRESS="$address" docker compose --project-directory "$REPO_ROOT" --env-file /dev/null \
+    --file "$REPO_ROOT/docker-compose.yml" --file "$OVERRIDE" config "$@" 2> /dev/null
+}
+
+# The host port in HEALTH_URL of update-chatter.sh: the port that the update helper checks after an update.
+health_check_port() {
+  sed -n 's|^HEALTH_URL="http://127\.0\.0\.1:\([0-9]*\)/.*|\1|p' "$HERE/in-pi/update-chatter.sh"
 }
 
 # Reads the compose config (JSON) on stdin. True when the jq filter $2 is true for the service $1.
@@ -102,6 +117,27 @@ test_compose_publishes_ports_80_and_3001_only_for_chatter() {
   check "vmalert publishes no port" service_has vmalert '.ports == null' <<< "$config"
 }
 
+# The update helper checks Chatter at 127.0.0.1 on the port of HEALTH_URL. That port must go to port 3001 of Chatter.
+test_compose_publishes_the_port_of_the_update_check() {
+  local config port
+  config="$(compose_config --format json)"
+  port="$(health_check_port)"
+  check "update-chatter.sh has a HEALTH_URL on 127.0.0.1 with a port" test -n "$port"
+  check "chatterbox publishes the port $port of the update check to port 3001" service_has chatterbox \
+    "any(.ports[]; .published == \"$port\" and .target == 3001 and ((.host_ip // \"\") | IN(\"\", \"127.0.0.1\")))" <<< "$config"
+}
+
+# With CHATTER_BIND_ADDRESS=127.0.0.1 (a proxy on the Pi), ports 80 and 3001 are open only on the Pi itself.
+test_compose_bind_address_closes_ports_80_and_3001() {
+  local config
+  config="$(compose_config_with_bind_address 127.0.0.1 --format json)"
+  check "with 127.0.0.1, chatterbox still publishes the host ports 80 and 3001" \
+    service_has chatterbox '[.ports[].published] | sort == ["3001", "80"]' <<< "$config"
+  check "with 127.0.0.1, both host ports go to port 3001 of Chatter" service_has chatterbox '[.ports[].target] | unique == [3001]' <<< "$config"
+  check "with 127.0.0.1, both host ports are only on 127.0.0.1" \
+    service_has chatterbox '[.ports[].host_ip] | unique == ["127.0.0.1"]' <<< "$config"
+}
+
 # Prints the settings of one network in the top-level "networks:" of the compose config.
 top_level_network() {
   awk -v name="  $1:" '/^networks:/ { in_networks = 1; next } /^[^ ]/ { in_networks = 0 }
@@ -125,6 +161,8 @@ docker image inspect "$NODE_IMAGE" > /dev/null 2>&1 || docker pull --quiet "$NOD
 test_compose_keeps_the_data_volume_and_adds_the_update_folder
 test_compose_keeps_the_container_rights
 test_compose_publishes_ports_80_and_3001_only_for_chatter
+test_compose_publishes_the_port_of_the_update_check
+test_compose_bind_address_closes_ports_80_and_3001
 test_node_can_write_only_in_the_inbox
 
 if [ "$failures" -ne 0 ]; then
