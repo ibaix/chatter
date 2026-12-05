@@ -5,13 +5,15 @@
 # It also publishes port 80, so a user can open http://chatter.local with no ":3001". Docker Compose adds this
 # port to the port 3001 of docker-compose.yml, so port 3001 stays open. Only the Pi card does this: on a computer,
 # another program often uses port 80.
+# Port 80 uses the same host address as port 3001. So CHATTER_BIND_ADDRESS=127.0.0.1 in /opt/chatter/.env (for a
+# reverse proxy on the Pi) closes both ports to the other computers.
 # The update file never holds this file, so an update cannot change it.
 # It names the "chatterbox" service. If a later docker-compose.yml gives that service a new name,
 # this file must change too (with a new card, or by hand).
 services:
   chatterbox:
     ports:
-      - "80:3001"
+      - "${CHATTER_BIND_ADDRESS:-}${CHATTER_BIND_ADDRESS:+:}80:3001"
     volumes:
       - ./update:/app/update:ro
       - ./update/inbox:/app/update/inbox

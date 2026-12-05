@@ -34,7 +34,8 @@ services:
     # for example CHATTER_BIND_ADDRESS=192.168.10.5 (see docs/security.md). Use an IP address, not a name such as
     # localhost. The Docker package has no ".env", so an update does not replace your ".env".
     # With no CHATTER_BIND_ADDRESS, this is "3001:3001": Docker opens port 3001 on all IPv4 and IPv6 addresses.
-    # On the Pi card, do not set it: the update helper checks Chatter at 127.0.0.1:3001.
+    # On the Pi card, set it only to 127.0.0.1 (for a reverse proxy on the Pi): the update helper checks Chatter at
+    # 127.0.0.1:3001. The Pi card also publishes port 80 (docker-compose.override.yml), with the same address.
     ports:
       - "${CHATTER_BIND_ADDRESS:-}${CHATTER_BIND_ADDRESS:+:}3001:3001"
     # Only behind a reverse proxy (for HTTPS): the address of the proxy. See docs/guide/https.md.
