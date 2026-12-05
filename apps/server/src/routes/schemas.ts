@@ -454,7 +454,7 @@ function isTimeZoneName(name: string): boolean {
 /** Settings > Notifications: the address of Chatter for the links, and the time zone of the shop */
 export const notificationSettingsSchema = z.object({
   linkBaseUrl: z.preprocess(blankIsNull, z.url({
-    protocol: /^https?$/, error: 'The Chatter address must start with http:// or https://, for example http://chatter.local:3001',
+    protocol: /^https?$/, error: 'The Chatter address must start with http:// or https://, for example http://chatter.local',
   }).max(MAX_LINK_LENGTH, 'The Chatter address is too long')
     // The address goes in each message, so a password in it would go to each phone
     .refine(address => !URL.canParse(address) || !new URL(address).username, 'The Chatter address must not have a user name or password in it')
