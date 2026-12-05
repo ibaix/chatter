@@ -6,7 +6,16 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { networksOf, type ComposeServiceNetworks } from './composeNetworks';
-import { interpolate, portsOpened, publishedPorts, variableInPorts, variablesIn, type ComposePort, type OpenedPorts } from './composePorts';
+import {
+  interpolate,
+  portsOpened,
+  publishedPorts,
+  variableInContainerPort,
+  variableInPorts,
+  variablesIn,
+  type ComposePort,
+  type OpenedPorts,
+} from './composePorts';
 import { anchorsOf, docsLinksIn, docsPageFile, headingLinksIn } from './docsLinks';
 
 const ROOT = join(import.meta.dirname, '../..');
@@ -158,16 +167,35 @@ describe('closed ports', () => {
   const withVariables = (file: string) => portsOf(file).filter(({ port }) => variablesIn(JSON.stringify(port)).length > 0);
   const named = ({ service, port }: { service: string; port: ComposePort }) => `${service}: ${JSON.stringify(port)}`;
 
+  // The web port of Chatter (a deployed install opens http://chatter.local or http://localhost with no port). A user whose
+  // port 80 is taken sets CHATTER_WEB_PORT in ".env", so only this entry may take its host port from a variable.
+  const webPort = '${CHATTER_BIND_ADDRESS:-}${CHATTER_BIND_ADDRESS:+:}${CHATTER_WEB_PORT:-80}:3001';
+  const isWebPort = (file: string) => (entry: { service: string; port: ComposePort }) =>
+    file === 'docker-compose.yml' && entry.service === 'chatterbox' && entry.port === webPort;
+
   it.each(composeFiles)('uses a variable in a port of %s only for the host address', file => {
-    const inPorts = withVariables(file).filter(({ port }) => variableInPorts(port));
+    const others = withVariables(file).filter(entry => !isWebPort(file)(entry));
+    const inPorts = others.filter(({ port }) => variableInPorts(port));
     expect(inPorts.map(named)).toEqual([]);
 
-    const notOnlyAddress = withVariables(file).filter(({ port }) => {
+    const notOnlyAddress = others.filter(({ port }) => {
       const unset = portsOpened(port);
       const set = portsOpened(port, Object.fromEntries(variablesIn(JSON.stringify(port)).map(name => [name, networkAddress])));
       return set.hostIp !== networkAddress || environmentsOf(port).some(environment => !sameContainerPorts(portsOpened(port, environment), unset));
     });
     expect(notOnlyAddress.map(named)).toEqual([]);
+  });
+
+  it('lets only CHATTER_WEB_PORT set the host port of the web port, and no variable set its container port', () => {
+    expect(portsOf('docker-compose.yml').filter(isWebPort('docker-compose.yml'))).toHaveLength(1);
+    expect(variablesIn(webPort).sort()).toEqual(['CHATTER_BIND_ADDRESS', 'CHATTER_WEB_PORT']);
+    expect(variableInContainerPort(webPort)).toBe(false);
+    // CHATTER_BIND_ADDRESS sets only the host address, as in the other entries.
+    expect(variableInPorts(webPort.replace('${CHATTER_WEB_PORT:-80}', '80'))).toBe(false);
+    for (const environment of environmentsOf(webPort)) {
+      expect(portsOpened(webPort, environment).containerPorts).toEqual([3001]);
+    }
+    expect(portsOpened(webPort, { CHATTER_BIND_ADDRESS: networkAddress, CHATTER_WEB_PORT: '8080' }).hostIp).toBe(networkAddress);
   });
 
   it('publishes no port of VictoriaMetrics or vmalert in docker-compose.yml', () => {
@@ -187,16 +215,16 @@ describe('closed ports', () => {
     expect(opened).toEqual([]);
   });
 
-  // Only the Pi card publishes port 80, so a user can open http://chatter.local. On a shared computer, another
-  // program often uses port 80, so docker-compose.yml and the Docker packages publish only port 3001.
-  // Port 80 uses the host address of port 3001, so CHATTER_BIND_ADDRESS=127.0.0.1 (a proxy on the Pi) closes both.
-  const piOverride = 'tools/pi-image/in-pi/docker-compose.override.yml';
-  const port80 = '${CHATTER_BIND_ADDRESS:-}${CHATTER_BIND_ADDRESS:+:}80:3001';
-  it.each(composeFiles)('publishes host port 80 in %s only for chatterbox in the Pi override, and only to port 3001', file => {
+  // Each deployed install (the Pi card, and the Docker package on a computer) publishes the web port: host port 80, or
+  // CHATTER_WEB_PORT, so a user can open http://chatter.local or http://localhost with no port. It also keeps port 3001.
+  // The web port uses the host address of port 3001, so CHATTER_BIND_ADDRESS=127.0.0.1 (a proxy) closes both.
+  // The Pi override and docker-compose.build.yml are merged with docker-compose.yml, so they get the web port from it.
+  // docker-compose.dev.yml (development) keeps only port 3001.
+  it.each(composeFiles)('publishes host port 80 in %s only for chatterbox in docker-compose.yml, and only to port 3001', file => {
     const onPort80 = portsOf(file)
       .filter(({ port }) => environmentsOf(port).some(environment => publishedPorts(port, environment).includes(80)))
       .map(named);
-    expect(onPort80).toEqual(file === piOverride ? [`chatterbox: ${JSON.stringify(port80)}`] : []);
+    expect(onPort80).toEqual(file === 'docker-compose.yml' ? [`chatterbox: ${JSON.stringify(webPort)}`] : []);
   });
 
   // The update helper checks Chatter at 127.0.0.1:3001, so host port 3001 must go to port 3001 of Chatter.
@@ -207,15 +235,29 @@ describe('closed ports', () => {
     expect(portsOpened(to3001[0]).containerPorts).toEqual([3001]);
   });
 
-  it('opens port 80 of the Pi card on the same host address as port 3001, with and without the variable', () => {
+  it('opens the web port on the same host address as port 3001, with and without the variables', () => {
     const port3001 = mainChatterPorts.find(port => publishedPorts(port).includes(3001));
-    const overridePort80 = (compose(piOverride).services.chatterbox.ports ?? []).find(port => publishedPorts(port).includes(80));
     expect(port3001).toBeDefined();
-    expect(overridePort80).toBeDefined();
-    for (const environment of [{}, ...values.map(value => ({ CHATTER_BIND_ADDRESS: value }))]) {
-      expect(portsOpened(overridePort80!, environment).hostIp).toBe(portsOpened(port3001!, environment).hostIp);
+    expect(mainChatterPorts).toContain(webPort);
+    for (const webPortValue of [undefined, '', '8080']) {
+      for (const environment of [{}, ...values.map(value => ({ CHATTER_BIND_ADDRESS: value }))]) {
+        const withWebPort = { ...environment, CHATTER_WEB_PORT: webPortValue };
+        expect(portsOpened(webPort, withWebPort).hostIp).toBe(portsOpened(port3001!, withWebPort).hostIp);
+      }
     }
-    expect(portsOpened(overridePort80!, { CHATTER_BIND_ADDRESS: '127.0.0.1' }).hostIp).toBe('127.0.0.1');
+    expect(portsOpened(webPort, { CHATTER_BIND_ADDRESS: '127.0.0.1' }).hostIp).toBe('127.0.0.1');
+  });
+
+  it('publishes host port 80 by default, and the port of CHATTER_WEB_PORT when it is set', () => {
+    expect(publishedPorts(webPort)).toEqual([80]);
+    expect(publishedPorts(webPort, { CHATTER_WEB_PORT: '' })).toEqual([80]);
+    expect(publishedPorts(webPort, { CHATTER_WEB_PORT: '8080' })).toEqual([8080]);
+  });
+
+  // docker-compose.yml has the ports. A second host port 80 (or 3001) in the override stops Chatter on the Pi card.
+  const piOverride = 'tools/pi-image/in-pi/docker-compose.override.yml';
+  it('publishes no port in the Pi override', () => {
+    expect(compose(piOverride).services.chatterbox.ports).toBeUndefined();
   });
 
   // "!override" or "!reset" on "ports:" replaces the ports of docker-compose.yml, so port 3001 closes on the Pi card,
@@ -365,9 +407,13 @@ describe('facts that the docs quote', () => {
     expect(services.chatterbox.container_name).toBe('chatterbox');
   });
 
-  it('publishes the port of Chatter as "3001:3001" when CHATTER_BIND_ADDRESS is not set, so on all IPv4 and IPv6 addresses as before', () => {
-    expect(chatterPorts({})).toEqual(['3001:3001']);
-    expect(chatterPorts({ CHATTER_BIND_ADDRESS: '' })).toEqual(['3001:3001']);
+  it('publishes the ports of Chatter as "3001:3001" and "80:3001" when CHATTER_BIND_ADDRESS is not set, so on all IPv4 and IPv6 addresses', () => {
+    expect(chatterPorts({})).toEqual(['3001:3001', '80:3001']);
+    expect(chatterPorts({ CHATTER_BIND_ADDRESS: '' })).toEqual(['3001:3001', '80:3001']);
+  });
+
+  it('publishes the web port as "8080:3001" when CHATTER_WEB_PORT=8080', () => {
+    expect(chatterPorts({ CHATTER_WEB_PORT: '8080' })).toEqual(['3001:3001', '8080:3001']);
   });
 
   it('opens port 3001 with no host address when CHATTER_BIND_ADDRESS is not set, so Docker uses all addresses', () => {
@@ -379,8 +425,8 @@ describe('facts that the docs quote', () => {
     ['127.0.0.1', '127.0.0.1'],
     ['[::1]', '::1'],
     ['[fd00::5]', 'fd00::5'],
-  ])('publishes the port of Chatter only on CHATTER_BIND_ADDRESS=%s', (address, hostIp) => {
-    expect(chatterPorts({ CHATTER_BIND_ADDRESS: address })).toEqual([`${address}:3001:3001`]);
+  ])('publishes the ports of Chatter only on CHATTER_BIND_ADDRESS=%s', (address, hostIp) => {
+    expect(chatterPorts({ CHATTER_BIND_ADDRESS: address })).toEqual([`${address}:3001:3001`, `${address}:80:3001`]);
     expect(portsOpened(services.chatterbox.ports?.[0] ?? '', { CHATTER_BIND_ADDRESS: address })).toEqual({ hostIp, containerPorts: [3001] });
   });
 });

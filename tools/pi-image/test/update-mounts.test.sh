@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for in-pi/docker-compose.override.yml, with real Docker (not a fake).
+# Tests for in-pi/docker-compose.override.yml and the ports of docker-compose.yml on the Pi, with real Docker (not a fake).
 # Proves that the "node" user in the Chatter container can write in update/inbox/, but not in update/,
 # also with the container rights of docker-compose.yml. Also proves that the override file keeps those rights.
 # Needs Docker, jq and the node:22-bookworm-slim image (the base of the Chatter image). It pulls the image if needed.
@@ -53,19 +53,23 @@ run_as_node() {
     "${options[@]}" "$NODE_IMAGE" sh -c "$1" > /dev/null 2>&1
 }
 
-# Prints the merged config of docker-compose.yml and the override file. CHATTER_BIND_ADDRESS is not set, and Compose
-# reads no ".env" file, so the shell or a ".env" of the developer cannot change the result.
-compose_config() {
-  env -u CHATTER_BIND_ADDRESS docker compose --project-directory "$REPO_ROOT" --env-file /dev/null \
+# Prints the merged config of docker-compose.yml and the override file. CHATTER_BIND_ADDRESS and CHATTER_WEB_PORT are
+# not set, and Compose reads no ".env" file, so the shell or a ".env" of the developer cannot change the result.
+# Arguments before "--" are VARIABLE=value settings for Compose; the arguments after it go to "docker compose config".
+compose_config_with() {
+  local settings=()
+  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+    settings+=("$1")
+    shift
+  done
+  [ "$#" -gt 0 ] && shift
+  env -u CHATTER_BIND_ADDRESS -u CHATTER_WEB_PORT ${settings[@]+"${settings[@]}"} \
+    docker compose --project-directory "$REPO_ROOT" --env-file /dev/null \
     --file "$REPO_ROOT/docker-compose.yml" --file "$OVERRIDE" config "$@" 2> /dev/null
 }
 
-# As compose_config, but with CHATTER_BIND_ADDRESS set to $1.
-compose_config_with_bind_address() {
-  local address="$1"
-  shift
-  CHATTER_BIND_ADDRESS="$address" docker compose --project-directory "$REPO_ROOT" --env-file /dev/null \
-    --file "$REPO_ROOT/docker-compose.yml" --file "$OVERRIDE" config "$@" 2> /dev/null
+compose_config() {
+  compose_config_with -- "$@"
 }
 
 # The host port in HEALTH_URL of update-chatter.sh: the port that the update helper checks after an update.
@@ -104,8 +108,8 @@ test_compose_keeps_the_data_volume_and_adds_the_update_folder() {
   check "the network history stays internal" grep -q 'internal: true' <<< "$(top_level_network history <<< "$config")"
 }
 
-# Docker Compose adds the "ports:" of the override file to the "ports:" of docker-compose.yml. So the Pi publishes
-# port 3001 (old bookmarks and older app versions) and port 80 (http://chatter.local), both to port 3001 of Chatter.
+# docker-compose.yml publishes port 80 (http://chatter.local with no port) and port 3001 (the update helper check, and
+# older bookmarks), both to port 3001 of Chatter. The override file publishes no port, so Compose gives each port once.
 test_compose_publishes_ports_80_and_3001_only_for_chatter() {
   local config
   config="$(compose_config --format json)"
@@ -127,15 +131,28 @@ test_compose_publishes_the_port_of_the_update_check() {
     "any(.ports[]; .published == \"$port\" and .target == 3001 and ((.host_ip // \"\") | IN(\"\", \"127.0.0.1\")))" <<< "$config"
 }
 
-# With CHATTER_BIND_ADDRESS=127.0.0.1 (a proxy on the Pi), ports 80 and 3001 are open only on the Pi itself.
+# With CHATTER_BIND_ADDRESS=127.0.0.1 (a proxy on the same computer), ports 80 and 3001 are open only on this computer.
 test_compose_bind_address_closes_ports_80_and_3001() {
   local config
-  config="$(compose_config_with_bind_address 127.0.0.1 --format json)"
+  config="$(compose_config_with CHATTER_BIND_ADDRESS=127.0.0.1 -- --format json)"
   check "with 127.0.0.1, chatterbox still publishes the host ports 80 and 3001" \
     service_has chatterbox '[.ports[].published] | sort == ["3001", "80"]' <<< "$config"
   check "with 127.0.0.1, both host ports go to port 3001 of Chatter" service_has chatterbox '[.ports[].target] | unique == [3001]' <<< "$config"
   check "with 127.0.0.1, both host ports are only on 127.0.0.1" \
     service_has chatterbox '[.ports[].host_ip] | unique == ["127.0.0.1"]' <<< "$config"
+}
+
+# With CHATTER_WEB_PORT=8080 (another program uses port 80), Chatter opens port 8080 in place of port 80, and keeps 3001.
+test_compose_web_port_moves_port_80() {
+  local config port
+  config="$(compose_config_with CHATTER_WEB_PORT=8080 -- --format json)"
+  port="$(health_check_port)"
+  check "with CHATTER_WEB_PORT=8080, chatterbox publishes the host ports 8080 and 3001" \
+    service_has chatterbox '[.ports[].published] | sort == ["3001", "8080"]' <<< "$config"
+  check "with CHATTER_WEB_PORT=8080, both host ports go to port 3001 of Chatter" \
+    service_has chatterbox '[.ports[].target] | unique == [3001]' <<< "$config"
+  check "with CHATTER_WEB_PORT=8080, chatterbox still publishes the port $port of the update check" service_has chatterbox \
+    "any(.ports[]; .published == \"$port\" and .target == 3001)" <<< "$config"
 }
 
 # Prints the settings of one network in the top-level "networks:" of the compose config.
@@ -163,6 +180,7 @@ test_compose_keeps_the_container_rights
 test_compose_publishes_ports_80_and_3001_only_for_chatter
 test_compose_publishes_the_port_of_the_update_check
 test_compose_bind_address_closes_ports_80_and_3001
+test_compose_web_port_moves_port_80
 test_node_can_write_only_in_the_inbox
 
 if [ "$failures" -ne 0 ]; then
