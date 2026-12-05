@@ -85,11 +85,15 @@ it starts a new Chatter with no machines and no users. Update the old Chatter in
 5. Open http://localhost. From another computer, use http://<this computer's IP>.
 
 PORT 80
-Chatter uses port 80, so the address needs no port. If another program uses port 80
-(for example IIS or another web server), Chatter does not start. Then:
-1. Make a file ".env" in this "chatter" folder, with this line:
+Chatter uses port 80, so the address needs no port. Port 80 is not available? Then Chatter does not start.
+Read the output of "docker compose up -d". Look for "address already in use", "port is already allocated",
+"ports are not available" or "cannot expose privileged port 80". For example, IIS or another web server
+can use port 80. Rootless Docker, rootless Podman and Docker Desktop for Linux cannot open port 80. Then:
+1. Add this line to the file ".env" in this "chatter" folder. If the file does not exist, make it.
      CHATTER_WEB_PORT=8080
    Use a free port. Do not use 3001.
+   On Windows, the name must be ".env", not ".env.txt". Notepad can add ".txt". In File Explorer,
+   turn on "File name extensions" in the View menu to see the full name.
 2. Start Chatter again:
      docker compose up -d
 3. Open http://localhost:8080.
@@ -109,7 +113,7 @@ UPDATE
 5. In the "chatter" folder, load the new images and start them:
      docker load -i images.tar
      docker compose up -d
-6. Chatter does not start after the update? Then another program uses port 80. See "PORT 80" above.
+6. Chatter does not start after the update? Then port 80 is not available. See "PORT 80" above.
 
 STOP
      docker compose down
