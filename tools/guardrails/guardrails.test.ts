@@ -254,7 +254,16 @@ describe('closed ports', () => {
     expect(publishedPorts(webPort, { CHATTER_WEB_PORT: '8080' })).toEqual([8080]);
   });
 
-  // docker-compose.yml has the ports. A second host port 80 (or 3001) in the override stops Chatter on the Pi card.
+  // The comments of docker-compose.yml tell a user how to open Chatter. Each deployed install opens it with no port.
+  it('gives no localhost:3001 address in the comments of docker-compose.yml', () => {
+    const comments = read('docker-compose.yml')
+      .split('\n')
+      .filter(line => line.trimStart().startsWith('#'));
+    expect(comments.filter(line => line.includes('localhost:3001'))).toEqual([]);
+  });
+
+  // docker-compose.yml has the ports. A second host port 80 (or 3001) in the override is a duplicate, and it can stop
+  // Chatter on the Pi card.
   const piOverride = 'tools/pi-image/in-pi/docker-compose.override.yml';
   it('publishes no port in the Pi override', () => {
     expect(compose(piOverride).services.chatterbox.ports).toBeUndefined();
