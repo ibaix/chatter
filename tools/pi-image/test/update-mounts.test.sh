@@ -155,6 +155,29 @@ test_compose_web_port_moves_port_80() {
     "any(.ports[]; .published == \"$port\" and .target == 3001)" <<< "$config"
 }
 
+# A proxy on the same computer holds port 80, so the docs tell the user to set both lines. Then Chatter opens port 8080
+# and port 3001, both only on this computer, and the proxy can use port 80.
+test_compose_proxy_settings_move_port_80_and_close_both_ports() {
+  local config
+  config="$(compose_config_with CHATTER_BIND_ADDRESS=127.0.0.1 CHATTER_WEB_PORT=8080 -- --format json)"
+  check "with 127.0.0.1 and 8080, chatterbox publishes the host ports 8080 and 3001" \
+    service_has chatterbox '[.ports[].published] | sort == ["3001", "8080"]' <<< "$config"
+  check "with 127.0.0.1 and 8080, both host ports go to port 3001 of Chatter" \
+    service_has chatterbox '[.ports[].target] | unique == [3001]' <<< "$config"
+  check "with 127.0.0.1 and 8080, both host ports are only on 127.0.0.1" \
+    service_has chatterbox '[.ports[] | .host_ip] == ["127.0.0.1", "127.0.0.1"]' <<< "$config"
+}
+
+# An IPv6 address in brackets (the docs give [fd00::5] as an example) also sets the address of both ports.
+test_compose_ipv6_bind_address_sets_both_ports() {
+  local config
+  config="$(compose_config_with 'CHATTER_BIND_ADDRESS=[::1]' -- --format json)"
+  check "with [::1], chatterbox publishes the host ports 80 and 3001" \
+    service_has chatterbox '[.ports[].published] | sort == ["3001", "80"]' <<< "$config"
+  check "with [::1], both host ports are only on ::1" \
+    service_has chatterbox '[.ports[] | .host_ip] == ["::1", "::1"]' <<< "$config"
+}
+
 # Prints the settings of one network in the top-level "networks:" of the compose config.
 top_level_network() {
   awk -v name="  $1:" '/^networks:/ { in_networks = 1; next } /^[^ ]/ { in_networks = 0 }
@@ -181,6 +204,8 @@ test_compose_publishes_ports_80_and_3001_only_for_chatter
 test_compose_publishes_the_port_of_the_update_check
 test_compose_bind_address_closes_ports_80_and_3001
 test_compose_web_port_moves_port_80
+test_compose_proxy_settings_move_port_80_and_close_both_ports
+test_compose_ipv6_bind_address_sets_both_ports
 test_node_can_write_only_in_the_inbox
 
 if [ "$failures" -ne 0 ]; then
