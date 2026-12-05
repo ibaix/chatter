@@ -24,7 +24,7 @@ Make sure that Chatter does not run already on this computer: `docker ps` must n
 2. Find the processor: `uname -m` (`x86_64` is `amd64`, `arm64` or `aarch64` is `arm64`), or `$env:PROCESSOR_ARCHITECTURE` in PowerShell.
 3. Download the Docker package `chatter-<version>-docker-<amd64 or arm64>.zip` of the newest release from https://github.com/toolpath/chatter/releases/latest, and unzip it.
 4. In its `chatter` folder, run `docker load -i images.tar`, then `docker compose up -d`. Keep the folder name `chatter`: Docker uses it to find the data.
-5. Chatter uses port 80. If `docker compose up -d` says that port 80 is in use (for example by IIS or a web server), put the line `CHATTER_WEB_PORT=8080` in a file `.env` in the `chatter` folder, and run `docker compose up -d` again. Then the address ends with `:8080` (https://toolpath.github.io/chatter/guide/update#port-80-is-in-use).
+5. Chatter uses port 80. If the output of `docker compose up -d` shows that port 80 is not available (`address already in use`, `port is already allocated`, `ports are not available` or `cannot expose privileged port 80`, for example because of IIS, a web server or rootless Docker), put the line `CHATTER_WEB_PORT=8080` in a file `.env` in the `chatter` folder, and run `docker compose up -d` again. Then the address ends with `:8080` (https://toolpath.github.io/chatter/guide/update#port-80-is-in-use).
 
 **On a Raspberry Pi:** the user flashes the card with Raspberry Pi Imager and `chatter-imager.json` from the newest release. Guide them through each step of the docs page, and stress these:
 - Pick the OS **Chatter (Raspberry Pi OS Lite, 32-bit)**, not **Use custom**.
