@@ -1,7 +1,8 @@
 # Chatter: the server and the web app in one container, plus the machine history database.
 # Start everything:  docker compose up -d
 # Then open http://localhost (or http://<this computer's IP> from another computer). Chatter uses port 80.
-# If another program uses port 80, Chatter does not start: put CHATTER_WEB_PORT=8080 in ".env" (see the ports below).
+# Port 80 is not available (another program uses it, or rootless Docker)? Then Chatter does not start: put
+# CHATTER_WEB_PORT=8080 in ".env" (see the ports below).
 # To build the image from this folder instead of downloading it, see docker-compose.build.yml.
 
 # Docker keeps what each container writes (see it with "docker logs chatterbox").
@@ -42,9 +43,10 @@ services:
       # Port 3001: the update helper of the Pi card checks Chatter here, and older bookmarks and proxies use it.
       # Do not remove it.
       - "${CHATTER_BIND_ADDRESS:-}${CHATTER_BIND_ADDRESS:+:}3001:3001"
-      # The web port: http://localhost or http://chatter.local, with no port. If another program uses port 80 (a web
-      # server, IIS, or a reverse proxy on this computer), put a line in ".env", for example CHATTER_WEB_PORT=8080.
-      # Use a free port. Do not use 3001, because the line above uses it.
+      # The web port: http://localhost or http://chatter.local, with no port. If port 80 is not available (a web
+      # server, IIS, or a reverse proxy on this computer uses it), put a line in ".env", for example
+      # CHATTER_WEB_PORT=8080.
+      # Use a free port. Do not use 3001: the line above already publishes it, so Chatter gets no second web port.
       - "${CHATTER_BIND_ADDRESS:-}${CHATTER_BIND_ADDRESS:+:}${CHATTER_WEB_PORT:-80}:3001"
     # Only behind a reverse proxy (for HTTPS): the address of the proxy. See docs/guide/https.md.
     # Settings > HTTPS and proxy can set it too. When TRUST_PROXY is set here, it wins, and Settings cannot change it.
