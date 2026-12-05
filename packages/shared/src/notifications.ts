@@ -134,7 +134,7 @@ export type ChannelTestResult =
 
 /** GET and PUT /api/notification-settings */
 export interface NotificationSettings {
-  /** The address that people use to open Chatter, for example http://chatter.local:3001. null sends no links. */
+  /** The address that people use to open Chatter, for example http://chatter.local. null sends no links. */
   linkBaseUrl: string | null;
   /**
    * The time zone of the shop for the times in the messages, for example America/Chicago.

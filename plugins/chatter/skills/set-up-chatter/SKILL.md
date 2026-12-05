@@ -34,7 +34,7 @@ Done when `curl -s http://<address>:3001/api/health` gives `{ status, uptime, ve
 
 ## 3. Make the first Admin at once
 
-The user opens `http://<address>:3001` and makes the first account, which is the Admin. Until then, anyone on the network can make the Admin, so do this at once. The user types this password in the browser, not in the chat.
+The user opens `http://<address>` on the Pi card, or `http://<address>:3001` with Docker on a computer or an older Pi card, and makes the first account, which is the Admin. Until then, anyone on the network can make the Admin, so do this at once. The user types this password in the browser, not in the chat.
 
 ## 4. Add the machines
 
@@ -58,6 +58,6 @@ In **Settings > Users and roles**, the Admin adds one account for each person, w
 ## Done
 
 Tell the user:
-- The address to open Chatter from other computers: `http://<IP address or hostname>:3001`.
+- The address to open Chatter from other computers: `http://<IP address or hostname>` on the Pi card, or `http://<IP address or hostname>:3001` with Docker on a computer or an older Pi card.
 - Keep Chatter on the shop network only. Do not open it to the internet (https://toolpath.github.io/chatter/security).
 - The starter alert rules are on, and the `alert-query` skill can add more.

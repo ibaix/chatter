@@ -1,7 +1,7 @@
 # API overview
 
 Chatter has an HTTP API. The web app uses it, and your own programs can use it too.
-Each endpoint starts with `/api`. The default port is `3001`.
+Each endpoint starts with `/api`. The default port is `3001`. On the Pi card, port 80 also works, so the address needs no port number.
 
 ## Login
 
