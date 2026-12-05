@@ -55,7 +55,7 @@ async function copyText(text: string): Promise<boolean> {
 
 /**
  * The clipboard API works only on https or localhost. Chatter often runs on plain http
- * (for example http://chatter.local:3001), so there the old copy command is the fallback.
+ * (for example http://chatter.local), so there the old copy command is the fallback.
  * It copies the text of a selected text field, so the focus goes back to where it was after.
  */
 function copyWithOldCommand(text: string): boolean {
