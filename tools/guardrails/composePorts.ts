@@ -109,8 +109,38 @@ export function portsOpened(entry: ComposePort, environment: Environment = {}): 
   return { hostIp: parts.length === 3 ? parts[0] : '', containerPorts: range(containerPort) };
 }
 
+/**
+ * The host ports of one "ports:" entry, in the short or the long form: the ports that other computers connect to.
+ * Empty when the entry gives no host port, because Docker then picks a free host port.
+ */
+export function publishedPorts(entry: ComposePort, environment: Environment = {}): number[] {
+  if (typeof entry === 'number') return [];
+  if (typeof entry === 'object') {
+    const published = interpolate(String(entry.published ?? ''), environment);
+    return published ? range(published) : [];
+  }
+
+  const parts = shortFormParts(interpolate(entry, environment));
+  const hostPort = parts.length >= 2 ? parts[parts.length - 2] : '';
+  return hostPort ? range(hostPort) : [];
+}
+
 // Stands for any text that a user can give a variable. It has no ":" and no "/", so it stays in one part.
 const USER_TEXT = '<user text>';
+
+/** True when a variable of the entry can put user text in one of the last `count` ":" parts (the ports, with the protocol). */
+function variableInLastParts(entry: string, count: number): boolean {
+  const names = variablesIn(entry);
+  const environments = names.reduce<Environment[]>(
+    (all, name) => all.flatMap(environment => [undefined, '', USER_TEXT].map(value => ({ ...environment, [name]: value }))),
+    [{}],
+  );
+  return environments.some(environment =>
+    shortFormParts(interpolate(entry, environment)).slice(-count).join(':').includes(USER_TEXT),
+  );
+}
+
+const hasVariable = (...values: unknown[]) => values.some(value => variablesIn(String(value ?? '')).length > 0);
 
 /**
  * True when a variable can change the host port, the container port or the protocol of the entry. Only the host
@@ -119,14 +149,17 @@ const USER_TEXT = '<user text>';
  */
 export function variableInPorts(entry: ComposePort): boolean {
   if (typeof entry === 'number') return false;
-  if (typeof entry === 'object') {
-    return [entry.target, entry.published, entry.protocol].some(value => variablesIn(String(value ?? '')).length > 0);
-  }
+  if (typeof entry === 'object') return hasVariable(entry.target, entry.published, entry.protocol);
+  return variableInLastParts(entry, 2);
+}
 
-  const names = variablesIn(entry);
-  const environments = names.reduce<Environment[]>(
-    (all, name) => all.flatMap(environment => [undefined, '', USER_TEXT].map(value => ({ ...environment, [name]: value }))),
-    [{}],
-  );
-  return environments.some(environment => shortFormParts(interpolate(entry, environment)).slice(-2).join(':').includes(USER_TEXT));
+/**
+ * True when a variable can change the container port or the protocol of the entry. The host address and the host
+ * port may come from a variable (as CHATTER_WEB_PORT does for the web port of Chatter). The test looks for the user
+ * text in the last part only.
+ */
+export function variableInContainerPort(entry: ComposePort): boolean {
+  if (typeof entry === 'number') return false;
+  if (typeof entry === 'object') return hasVariable(entry.target, entry.protocol);
+  return variableInLastParts(entry, 1);
 }

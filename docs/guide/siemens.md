@@ -92,10 +92,10 @@ You can also use the API. Send the SHA-256 thumbprint with no colons:
 ```bash
 curl -u <admin username> -X POST -H 'Content-Type: application/json' \
   -d '{"thumbprint":"<new SHA-256 thumbprint>"}' \
-  http://<Chatter address>:3001/api/machine/<machine ID>/opcua/trust-certificate
+  http://<Chatter address>/api/machine/<machine ID>/opcua/trust-certificate
 ```
 
-The machine ID is the last part of the address of the machine page, after `/machine/`. curl asks for the password of the Admin. If you use an HTTPS proxy (see [HTTPS](./https.md)), port 3001 is closed. Then use the HTTPS address of the proxy, for example `https://<proxy address>/api/machine/...`. When the certificate changed again, the API replies with `409`.
+The machine ID is the last part of the address of the machine page, after `/machine/`. curl asks for the password of the Admin. If you use an HTTPS proxy (see [HTTPS](./https.md)), the ports of Chatter can be closed to the other computers. Then use the HTTPS address of the proxy, for example `https://<proxy address>/api/machine/...`. When the certificate changed again, the API replies with `409`.
 
 ### Forget the trusted certificate
 

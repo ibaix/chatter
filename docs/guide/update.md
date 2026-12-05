@@ -2,6 +2,10 @@
 
 An **Admin** updates Chatter in **Settings > Updates**. Chatter never updates by itself. Your machines, users, history, and alert rules stay after an update.
 
+::: warning Do you already have a DOCKER-USER rule for port 3001?
+Version 1.9.0 and newer open port 80. Older versions use only port 3001. An old `DOCKER-USER` rule for port 3001 does not stop port 80. Replace it with the new rule before you update. See [Limit who can reach Chatter](../security.md#limit-who-can-reach-chatter).
+:::
+
 ## Pick how you installed Chatter
 
 Click the way that you installed Chatter to see its steps.
@@ -33,16 +37,19 @@ You do not need to back up first. The update makes a backup for you. If the new 
 ![Settings, Updates on a computer: the steps to update with Docker](../images/chatter-updates-computer.png)
 
 1. [Back up your data](#back-up).
-2. Did you change `docker-compose.yml` or `vmalert/rules.yml`? Copy them to a safe place. Do you have a `.env` file in the `chatter` folder (for example, for `CHATTER_BIND_ADDRESS`)? Copy it too, and put it back in the new `chatter` folder after step 4.
+2. Did you change `docker-compose.yml` or `vmalert/rules.yml`? Copy them to a safe place. Do you have a `.env` file in the `chatter` folder (for example, for `CHATTER_BIND_ADDRESS` or `CHATTER_WEB_PORT`)? Copy it too, and put it back in the new `chatter` folder after step 4.
 3. Open the newest release on the GitHub **Releases** page. Download the same Docker package that you used to install Chatter: `amd64` or `arm64`. See [Install on a computer](../install/computer.md).
 4. Unzip it to the same place as before. Its `chatter` folder must replace the old `chatter` folder. Keep the folder name `chatter`. Docker uses the name to find your data.
-5. Did you copy files in step 2? Make the same changes again in the new files. Did you change `"3001:3001"` in an older `docker-compose.yml`, for example to `"127.0.0.1:3001:3001"`? Do not change the new line. Put `CHATTER_BIND_ADDRESS=127.0.0.1` in the `.env` file. See [Publish Chatter on one address](../security.md#publish-chatter-on-one-address). Do not copy an old `docker-compose.yml` over the new one. The new file can have new parts. For example, its `networks:` section keeps the history database away from your network.
+5. Did you copy files in step 2? Make the same changes again in the new files.
+   - Do not copy an old `docker-compose.yml` over the new one. The new file can have new parts. For example, its `networks:` section keeps the history database away from your network.
+   - Did you change `"3001:3001"` in an older `docker-compose.yml`, for example to `"127.0.0.1:3001:3001"`? Do not change the new line. Put `CHATTER_BIND_ADDRESS=127.0.0.1` in the `.env` file. See [Publish Chatter on one address](../security.md#publish-chatter-on-one-address).
+   - Does a reverse proxy run on this computer, for example Caddy or nginx? Then also put `CHATTER_WEB_PORT=8080` in the `.env` file. The proxy uses port 80, so Chatter cannot use it. See [Use HTTPS](./https.md).
 6. Open a terminal in the `chatter` folder. (A terminal is the window where you type commands.) Run these two commands:
    ```bash
    docker load -i images.tar
    docker compose up -d
    ```
-7. Open Chatter in your browser, and make sure that it works.
+7. Open Chatter in your browser, for example `http://localhost`, and make sure that it works. Chatter does not start? Then port 80 is not available. See [Port 80 is in use](#port-80-is-in-use).
 
 ::: info Did you start Chatter from this repository's docker-compose.yml?
 Back up, then run `docker compose pull`, then `docker compose up -d`.
@@ -94,12 +101,43 @@ The commands use `chatter_`, the name of the folder in the Docker package. If yo
 ### If an update goes wrong {#if-an-update-goes-wrong}
 
 - If the new version does not start in 5 minutes, the Pi puts back the old version and its data. The page then shows **The new version did not start, so the old version and its data came back**. Data from the minutes between the backup and the roll back is lost.
+- Version 1.9.0 and newer use port 80. If port 80 is not available on the Pi, the new version does not start. See [Port 80 is in use](#port-80-is-in-use).
 - If the power goes off during an install, the Pi puts back the old version at its next start.
 - Before each install, the Pi backs up your data to `/opt/chatter/backups/`. It keeps the last 2 backups.
 - Chatter refuses an update file when the free space is less than 2 times the file plus 200 MB. **Settings > Updates** shows the free space. Before it installs, the Pi checks again. It also needs space for the unpacked file and the backup.
 - To see the update log, log in to the Pi with SSH and run `journalctl -u chatter-update`.
 
 For how the Pi checks and installs an update file, see [Updates on the Pi card](../security.md#updates-on-the-pi-card).
+
+### Port 80 is in use {#port-80-is-in-use}
+
+Version 1.9.0 and newer open port 80, so the address needs no port number. Older versions use only port 3001. Port 3001 still works, for older bookmarks and tools.
+
+When port 80 is not available, Chatter does not start. Then port 3001 does not answer either. Port 80 is not available in these cases:
+
+- A different program uses port 80. Examples are IIS on Windows, a different web server, or a reverse proxy on the same computer.
+- Docker cannot open port 80. Rootless Docker, rootless Podman and Docker Desktop for Linux cannot open a port below 1024.
+
+To find the cause on a computer, read the output of `docker compose up -d`. Look for one of these texts: `address already in use`, `port is already allocated`, `ports are not available` or `cannot expose privileged port 80`.
+
+To fix it, move Chatter to a different port with `CHATTER_WEB_PORT`. Use a free port, for example 8080. Do not use 3001, because Chatter uses it too. An update does not change the `.env` file, so Chatter keeps this port.
+
+**Computer with Docker:**
+
+1. Open the file `.env` in the `chatter` folder. If the file does not exist, make a new text file with the name `.env` in the `chatter` folder. On Windows, make sure that the name does not end with `.txt`.
+2. Add the line `CHATTER_WEB_PORT=8080`.
+3. In the `chatter` folder, run `docker compose up -d`.
+4. Open `http://localhost:8080`.
+
+Nothing puts back the old version on a computer. Chatter stays stopped until you do these steps.
+
+**Raspberry Pi card:**
+
+The update helper puts back the old version by itself (see [If an update goes wrong](#if-an-update-goes-wrong)). The old version uses only port 3001, so open it at `http://chatter.local:3001`.
+
+1. Connect to the Pi with SSH, and run `sudo nano /opt/chatter/.env`. Add the line `CHATTER_WEB_PORT=8080`, and save the file.
+2. In **Settings > Updates**, install the update again.
+3. Open `http://chatter.local:8080`.
 
 ### Check for updates on GitHub
 

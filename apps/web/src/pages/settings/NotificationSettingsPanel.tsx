@@ -48,7 +48,7 @@ export function NotificationSettingsPanel({ settings, canSave, error, onSave }: 
               mono
               value={linkBaseUrl}
               onChange={event => { setLinkBaseUrl(event.target.value); setIsSaved(false); }}
-              placeholder="http://chatter.local:3001"
+              placeholder="http://chatter.local"
               aria-describedby="notification-link-hint"
               autoComplete="off"
               spellCheck={false}
