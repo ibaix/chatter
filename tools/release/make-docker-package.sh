@@ -82,12 +82,24 @@ it starts a new Chatter with no machines and no users. Update the old Chatter in
      docker load -i images.tar
 4. Start Chatter:
      docker compose up -d
-5. Open http://localhost:3001. From another computer, use http://<this computer's IP>:3001.
+5. Open http://localhost. From another computer, use http://<this computer's IP>.
+
+PORT 80
+Chatter uses port 80, so the address needs no port. If another program uses port 80
+(for example IIS or another web server), Chatter does not start. Then:
+1. Make a file ".env" in this "chatter" folder, with this line:
+     CHATTER_WEB_PORT=8080
+   Use a free port. Do not use 3001.
+2. Start Chatter again:
+     docker compose up -d
+3. Open http://localhost:8080.
+Port 3001 also works, for older bookmarks and tools.
 
 UPDATE
 1. Back up your data first: see "Back up" on the "Update Chatter" page of the Chatter docs.
 2. Did you change docker-compose.yml or vmalert/rules.yml? Then keep a copy of them.
-   Do you have a ".env" file? Keep it in the "chatter" folder. It keeps your CHATTER_BIND_ADDRESS setting.
+   Do you have a ".env" file? Keep it in the "chatter" folder. It keeps your CHATTER_BIND_ADDRESS and
+   CHATTER_WEB_PORT settings.
 3. Unzip the new package to the same place, so that its "chatter" folder replaces this one.
    Chatter keeps its data in Docker volumes, not in this folder. Keep the folder name "chatter":
    Docker uses this name to find your data.
@@ -97,6 +109,7 @@ UPDATE
 5. In the "chatter" folder, load the new images and start them:
      docker load -i images.tar
      docker compose up -d
+6. Chatter does not start after the update? Then another program uses port 80. See "PORT 80" above.
 
 STOP
      docker compose down
