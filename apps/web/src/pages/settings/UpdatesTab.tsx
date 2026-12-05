@@ -116,6 +116,9 @@ function ManualUpdatePanel() {
           In the <Command text="chatter" /> folder, run these 2 commands, one after the other:
           <CommandLine command="docker load -i images.tar" />
           <CommandLine command="docker compose up -d" />
+          <p className="m-0 mt-2 text-primary-text">
+            Chatter does not start? See <DocsLink page="guide/update#port-80-is-in-use">Port 80 is in use</DocsLink>.
+          </p>
         </li>
       </ol>
       <div className="border-t border-zinc-800 py-4 px-5 text-sm text-zinc-400">
