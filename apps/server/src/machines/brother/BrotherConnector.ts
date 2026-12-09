@@ -4,7 +4,7 @@ import { PollTimingRecorder } from '../pollTimings.js';
 import { tuneMachineSocket } from '../machineSocket.js';
 import { createLogger } from '../../logging/logger.js';
 import { ReplyTooLargeError, warnReplyTooLarge } from '../replyLimit.js';
-import { TOOL_SYNC_TIMEOUT_MS, ToolSyncTracker, isIdle } from './toolSync.js';
+import { TOOL_SYNC_TIMEOUT_MS, ToolSyncTracker } from './toolSync.js';
 import {
   ATC_COMMANDS,
   DATA_ITEMS,
@@ -126,12 +126,7 @@ export class BrotherConnector extends BaseMachineConnector {
   private readonly timings: PollTimingRecorder;
   private readonly toolSync = new ToolSyncTracker();
   /** The state poll that runs now, so a tool read waits for it. One operation at a time uses the connection. */
-  private runningPoll: Promise<void> | null = null;
-  /**
-   * The last tool read that started, for toolSyncEnded() only. Whether a tool read runs is in the tracker
-   * (toolSync.running): a state poll does not use the connection while one runs.
-   */
-  private lastToolSync: Promise<ToolSyncResult> | null = null;
+  private runningPoll: Promise<boolean> | null = null;
   /**
    * True during the planned reconnect, from the orderly close until the new connect ends. The status says connected
    * then, because Chatter closed the connection on purpose. If the new connect fails, the machine shows offline.
@@ -346,8 +341,9 @@ export class BrotherConnector extends BaseMachineConnector {
   }
 
   /**
-   * Forget what Chatter found about the control: the ATC command, the control type and the tool table. The next
-   * idle poll reads the tools again. Use it when the address changes, because a different control can be there.
+   * Forget what Chatter found about the control: the ATC command, the control type and the tool table. Chatter reads
+   * the tools again only when a user presses Sync. Use it when the address changes, because a different control can
+   * be there.
    */
   forgetControl(): void {
     this.controlGeneration++;
@@ -363,7 +359,7 @@ export class BrotherConnector extends BaseMachineConnector {
 
   /**
    * Read the machine state. While a tool read runs, the poll does not use the connection: it gives the last values,
-   * and is a good poll. After a good poll that finds the machine idle, it can start a tool read (see ToolSyncTracker).
+   * and is a good poll. A poll never starts a tool read: only a Sync does (see toolSync.ts).
    */
   async poll(): Promise<BrotherMachineStatus> {
     if (this.toolSync.running) return this.getStatus();
@@ -371,50 +367,42 @@ export class BrotherConnector extends BaseMachineConnector {
     this.timings.startPoll();
     const run = this.pollMachine();
     this.runningPoll = run;
+    let good = false;
+    // A poll that the scheduler left behind is no longer the current poll. It can end after a newer poll, so its run
+    // state is old: it must not clear the promise of the newer poll, or change the run state that a Sync checks.
+    let current: boolean;
     try {
-      await run;
+      good = await run;
     } finally {
-      // A poll that the scheduler left behind must not clear the promise of the poll that came after it
-      if (this.runningPoll === run) this.runningPoll = null;
+      current = this.runningPoll === run;
+      if (current) this.runningPoll = null;
       this.timings.endPoll(this.pollTimeLimitMs);
-    }
-    if (this.connected && this.lastPollTime && isIdle(this.data) && this.toolSync.autoSyncDue(Date.now())) {
-      // Not awaited: the tool read runs between the state polls, with its own time limit
-      void this.startToolSync('auto');
+      // A failed poll tells nothing about the run state, so a Sync is refused after it, as when a program runs
+      if (current) this.toolSync.polled(good ? this.data.execution : null);
     }
     return this.getStatus();
   }
 
   /**
-   * A user pressed Sync: read the tools now, also while a program runs. During the planned reconnect, the read
-   * waits for the poll that reconnects. If that connect fails, the read fails with the reason.
+   * A user pressed Sync: read the tools now, but only when the last poll said READY (no program runs). During the
+   * planned reconnect, the read waits for the poll that reconnects. If that connect fails, the read fails with the
+   * reason.
    */
   async requestToolSync(): Promise<ToolSyncResult> {
     const refusal = this.toolSync.manualRefusal(Date.now());
     if (refusal) return refusal;
     if (!this.connected && !this.reconnecting) return { outcome: 'not-connected' };
-    return this.startToolSync('manual');
-  }
-
-  /**
-   * Resolves when no tool read runs. A test seam: only tests call it. They use it to wait for an automatic tool read,
-   * because poll() starts that read and does not give its promise. A test of a Sync awaits requestToolSync() instead.
-   */
-  async toolSyncEnded(): Promise<void> {
-    await this.lastToolSync;
-  }
-
-  private startToolSync(trigger: 'auto' | 'manual'): Promise<ToolSyncResult> {
-    this.toolSync.started(Date.now(), trigger);
-    this.lastToolSync = this.syncTools(trigger);
-    return this.lastToolSync;
+    if (!this.toolSync.lastPollReady) return { outcome: 'program-running' };
+    this.toolSync.started(Date.now());
+    return this.syncTools();
   }
 
   /**
    * Read the tools after the state poll that runs now, in TOOL_SYNC_TIMEOUT_MS at most. The time limit includes the
    * wait for that poll, so a poll that does not end cannot keep the tool read, and with it each later poll, waiting.
+   * After the wait, the read starts only when that poll said READY too. Otherwise it gives 'program-running'.
    */
-  private async syncTools(trigger: 'auto' | 'manual'): Promise<ToolSyncResult> {
+  private async syncTools(): Promise<ToolSyncResult> {
     const generation = this.controlGeneration;
     const disconnects = this.disconnects;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -426,6 +414,7 @@ export class BrotherConnector extends BaseMachineConnector {
       }, TOOL_SYNC_TIMEOUT_MS);
     });
     let error: string | null = null;
+    let programRuns = false;
     try {
       const read = (async () => {
         await this.runningPoll?.catch(() => {});
@@ -434,6 +423,11 @@ export class BrotherConnector extends BaseMachineConnector {
         // poll before the read can have lost the connection, for example when a reconnect failed. The read fails
         // with the reason of that poll. The planned reconnect is not a disconnect, so a Sync can wait for it.
         if (disconnects !== this.disconnects || !this.connected) throw new Error(this.errors.at(-1) ?? 'Not connected');
+        // The poll that the read waited for can have found that a program runs now. Then no tool command goes out.
+        if (!this.toolSync.lastPollReady) {
+          programRuns = true;
+          return;
+        }
         await this.readTools(generation);
       })();
       await Promise.race([read, timeout]);
@@ -443,12 +437,18 @@ export class BrotherConnector extends BaseMachineConnector {
       clearTimeout(timer);
     }
     if (generation !== this.controlGeneration) {
-      this.toolSync.abandoned(trigger);
-      log.debug('Tool read of the old address ignored', { machine: this.id, trigger });
+      this.toolSync.abandoned();
+      log.debug('Tool read of the old address ignored', { machine: this.id });
       return { outcome: 'address-changed' };
     }
+    if (programRuns && error === null) {
+      // Not a read and not a failure: the state of the last read stays, and the user can press Sync again
+      this.toolSync.abandoned();
+      log.debug('Tool read not started, because a program runs', { machine: this.id });
+      return { outcome: 'program-running' };
+    }
     this.toolSync.ended(Date.now(), error);
-    log.debug('Tool read', { machine: this.id, trigger, error: error ?? undefined });
+    log.debug('Tool read', { machine: this.id, error: error ?? undefined });
     return { outcome: error === null ? 'synced' : 'failed', toolSync: this.toolSync.state() };
   }
 
@@ -465,20 +465,23 @@ export class BrotherConnector extends BaseMachineConnector {
     this.hasPocketInfo = Object.keys(this.toolTable).length > 0;
   }
 
-  /** Connect when needed, read the machine, and keep the values */
-  private async pollMachine(): Promise<void> {
+  /** Connect when needed, read the machine, and keep the values. True when the poll read the machine. */
+  private async pollMachine(): Promise<boolean> {
     // With an open connection and no planned reconnect, the first command goes out at once, with no await before it
-    if (this.mustConnect() && !(await this.connectForPoll())) return;
+    if (this.mustConnect()) {
+      if (!(await this.connectForPoll())) return false;
+    }
 
     this.prevData = { ...this.data };
 
     const responses = await this.readMachine();
-    if (!responses) return;
+    if (!responses) return false;
 
     Object.assign(this.data, machineValuesOf(responses, this.dataItems));
 
     this.updatePollTime();
     this.emitDataChanges(this.prevData, this.data);
+    return true;
   }
 
   /**

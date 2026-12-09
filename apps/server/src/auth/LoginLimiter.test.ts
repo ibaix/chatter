@@ -352,6 +352,42 @@ describe('LoginLimiter tries with an unknown username', () => {
 
     expect(limiter.countUnknownUser('10.0.0.5')).toBe(MAX_LOGGED_UNKNOWN_USERS + 1);
   });
+
+  describe('the floods that ended', () => {
+    it('gives each address group that had more tries than the logs write, one time, after its 15 minutes', () => {
+      let now = 0;
+      const limiter = new LoginLimiter(() => now);
+      for (let i = 0; i < MAX_LOGGED_UNKNOWN_USERS + 3; i++) limiter.countUnknownUser('10.0.0.5');
+      for (let i = 0; i < MAX_LOGGED_UNKNOWN_USERS; i++) limiter.countUnknownUser('10.0.0.6');
+      expect(limiter.takeEndedUnknownUserFloods()).toEqual([]);
+
+      now = FIFTEEN_MINUTES + 1;
+
+      expect(limiter.takeEndedUnknownUserFloods()).toEqual([{ address: '10.0.0.5', notLogged: 3 }]);
+      expect(limiter.takeEndedUnknownUserFloods()).toEqual([]);
+    });
+
+    it('gives the flood of an address group also when the next try of that group comes first', () => {
+      let now = 0;
+      const limiter = new LoginLimiter(() => now);
+      for (let i = 0; i < MAX_LOGGED_UNKNOWN_USERS + 2; i++) limiter.countUnknownUser('2001:db8:1:2::66');
+
+      now = FIFTEEN_MINUTES + 1;
+      expect(limiter.countUnknownUser('2001:db8:1:2::67')).toBe(1);
+
+      expect(limiter.takeEndedUnknownUserFloods()).toEqual([{ address: '2001:db8:1:2::/64', notLogged: 2 }]);
+    });
+
+    it('gives the flood of an address group that a full list pushed out early', () => {
+      const limiter = new LoginLimiter();
+      for (let i = 0; i < MAX_LOGGED_UNKNOWN_USERS + 1; i++) limiter.countUnknownUser('10.0.0.5');
+      for (let i = 0; i < 2000; i++) {
+        for (let j = 0; j < MAX_LOGGED_UNKNOWN_USERS + 2; j++) limiter.countUnknownUser(`10.1.${Math.floor(i / 250)}.${i % 250}`);
+      }
+
+      expect(limiter.takeEndedUnknownUserFloods()).toContainEqual({ address: '10.0.0.5', notLogged: 1 });
+    });
+  });
 });
 
 describe('LoginLimiter log', () => {
@@ -363,7 +399,8 @@ describe('LoginLimiter log', () => {
   });
 
   it('writes one warning when a user lock starts, with the user, the address group and the count', () => {
-    const limiter = new LoginLimiter();
+    // app.ts gives the full name of a user that exists
+    const limiter = new LoginLimiter(Date.now, username => username);
     failFromManyAddresses(limiter, 'Admin', MAX_USER_FAILURES - 1);
     log = captureLog();
     expect(log.text('warn')).toBe('');
@@ -377,5 +414,16 @@ describe('LoginLimiter log', () => {
     expect(warnings[0].text).toContain('username=admin');
     expect(warnings[0].text).toContain('address=2001:db8:1:2::/64');
     expect(warnings[0].text).toContain(`count=${MAX_USER_FAILURES}`);
+  });
+
+  it('masks the username in the warning when it does not know which users exist, because the username can be a password', () => {
+    const limiter = new LoginLimiter();
+    failFromManyAddresses(limiter, 'My-Secret-Pa55', MAX_USER_FAILURES - 1);
+    log = captureLog();
+
+    limiter.recordAttempt('10.9.9.9', 'My-Secret-Pa55');
+
+    expect(log.text('warn')).toContain('username="my… (14 characters)"');
+    expect(log.text().toLowerCase()).not.toContain('secret');
   });
 });

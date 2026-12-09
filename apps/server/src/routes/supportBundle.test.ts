@@ -20,10 +20,22 @@ import { applySchema } from '../storage/schema.js';
 import { UpdateFolder } from '../updates/UpdateFolder.js';
 import { UpdateService } from '../updates/UpdateService.js';
 import { offlineReleases } from '../updates/testSupport.js';
+import { FlightRecorder, memoryHeartbeatSettingStore } from '../diagnostics/heartbeat/FlightRecorder.js';
+import { HeartbeatFile } from '../diagnostics/heartbeat/HeartbeatFile.js';
 import { testApp } from './testSupport.js';
 
 /** The secrets of the test. None of them may be anywhere in the bundle. */
 const SECRETS = ['ftp-secret-1', 'opcua-secret-2', 'hook-secret-3', 'ntfy-token-4', 'shop-topic-5', 'tg-bot-6', 'logged-pw-7', 'hooks.example.test'];
+
+/** A heartbeat with its files in `folder`/flight. The test writes the files. */
+function heartbeatIn(folder: string): FlightRecorder {
+  return new FlightRecorder({
+    file: new HeartbeatFile(path.join(folder, 'flight', 'heartbeat.log')),
+    health: { read: () => Promise.reject(new Error('not in this test')), stop: () => undefined },
+    version: '1.2.0',
+    store: memoryHeartbeatSettingStore(),
+  });
+}
 
 /** The files of a tar, by name */
 function untar(tar: Buffer): Map<string, string> {
@@ -118,6 +130,7 @@ describe('GET /support-bundle', () => {
       updates: new UpdateService(new UpdateFolder(updateFolder), '1.2.0', offlineReleases()),
       historyHealthUrls: { victoriaMetrics: `${healthUrl}/health`, vmalert: `http://127.0.0.1:${closedPort}/health` },
       system: { isInDocker: true },
+      heartbeat: heartbeatIn(folder),
     });
   }
 
@@ -167,5 +180,44 @@ describe('GET /support-bundle', () => {
     expect(files.get('log/recent.log')).toContain('Machine went offline machine=m1');
     expect(files.get('log/recent.log')).toContain('gave 429');
     expect(files.get('log/chatter.log')).toContain('Machine went offline');
+  });
+
+  it('has the heartbeat files of Chatter and the journal of the last start of the Pi', async () => {
+    const flight = path.join(folder, 'flight');
+    mkdirSync(flight, { recursive: true });
+    writeFileSync(path.join(flight, 'heartbeat.log.1'), '{"kind":"beat","n":1}\n');
+    writeFileSync(path.join(flight, 'heartbeat.log'), '{"kind":"beat","n":2}\n');
+    const app = await appWithSecrets();
+    writeFileSync(path.join(folder, 'update', 'previous-boot.log'), 'kernel: hwmon hwmon1: Undervoltage detected!\n');
+
+    const res = await app.request('/api/support-bundle', { headers: { Cookie: cookie } });
+
+    const files = untar(gunzipSync(Buffer.from(await res.arrayBuffer())));
+    expect(files.get('heartbeat/heartbeat.log.1')).toContain('"n":1');
+    expect(files.get('heartbeat/heartbeat.log')).toContain('"n":2');
+    expect(files.get('pi/previous-boot.log')).toContain('Undervoltage detected!');
+    expect(files.has('pi/previous-boot.log.1')).toBe(false);
+    expect(files.get('README.txt')).toContain('heartbeat/');
+    expect(files.get('README.txt')).toContain('pi/previous-boot.log');
+  });
+
+  it('has the audit log files, the old one first, so an Admin can read who changed what', async () => {
+    const auditPath = path.join(folder, 'logs', 'audit.log');
+    mkdirSync(path.dirname(auditPath), { recursive: true });
+    writeFileSync(`${auditPath}.1`, 'INFO  [audit] Change user=ann role=operator method=DELETE\n');
+    writeFileSync(auditPath, 'INFO  [audit] Password try username=bob result=no-such-user\n');
+    stopListening();
+    await serverLog.file?.close();
+    serverLog = new ServerLog(new LogFile(path.join(folder, 'logs', 'chatter.log')), undefined, undefined, new LogFile(auditPath));
+    stopListening = serverLog.listen();
+    const app = await appWithSecrets();
+
+    const res = await app.request('/api/support-bundle', { headers: { Cookie: cookie } });
+
+    const files = untar(gunzipSync(Buffer.from(await res.arrayBuffer())));
+    expect([...files.keys()].filter(name => name.startsWith('log/audit'))).toEqual(['log/audit.log.1', 'log/audit.log']);
+    expect(files.get('log/audit.log.1')).toContain('method=DELETE');
+    expect(files.get('log/audit.log')).toContain('username=bob result=no-such-user');
+    expect(files.get('README.txt')).toContain('audit');
   });
 });

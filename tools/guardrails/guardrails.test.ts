@@ -6,7 +6,16 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { networksOf, type ComposeServiceNetworks } from './composeNetworks';
-import { portsOpened, type ComposePort } from './composePorts';
+import {
+  interpolate,
+  portsOpened,
+  publishedPorts,
+  variableInContainerPort,
+  variableInPorts,
+  variablesIn,
+  type ComposePort,
+  type OpenedPorts,
+} from './composePorts';
 import { anchorsOf, docsLinksIn, docsPageFile, headingLinksIn } from './docsLinks';
 
 const ROOT = join(import.meta.dirname, '../..');
@@ -15,12 +24,19 @@ const trackedFiles = () =>
   execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n').filter(Boolean);
 
 interface ComposeService {
+  cap_add?: string[];
+  cap_drop?: string[];
   command?: string[];
   container_name?: string;
   networks?: ComposeServiceNetworks | null;
   network_mode?: string;
+  pids_limit?: number;
   ports?: ComposePort[];
-  volumes?: string[];
+  privileged?: boolean;
+  security_opt?: string[];
+  user?: string;
+  volumes?: (string | { source?: string })[];
+  environment?: Record<string, string | number>;
 }
 interface ComposeFile {
   name?: string;
@@ -28,8 +44,15 @@ interface ComposeFile {
   services: Record<string, ComposeService>;
   volumes?: Record<string, unknown>;
 }
-const compose = (path: string) => parse(read(path)) as ComposeFile;
-const composeFiles = trackedFiles().filter(file => /(^|\/)docker-compose[^/]*\.ya?ml$/.test(file));
+// Docker Compose merges a YAML merge key ("<<: *anchor"), so the tests merge it too.
+const parseCompose = (text: string) => parse(text, { merge: true }) as ComposeFile;
+const compose = (path: string) => parseCompose(read(path));
+// Docker Compose also reads compose.yaml and compose.override.yml.
+const composeFiles = trackedFiles().filter(file => /(^|\/)(docker-)?compose[^/]*\.ya?ml$/.test(file));
+// The files that Docker Compose merges with docker-compose.yml. docker-compose.dev.yml (chatter-dev)
+// and docker-compose.aginte-sidecar.yml (the headless Aginte profile) are different projects, so they are not in this list.
+const mergedFiles = composeFiles.filter(file =>
+  !['docker-compose.yml', 'docker-compose.dev.yml', 'docker-compose.aginte-sidecar.yml'].includes(file));
 
 describe('FANUC files', () => {
   it('are not in git, because the FOCAS2 library belongs to FANUC', () => {
@@ -71,19 +94,111 @@ describe('user data', () => {
   });
 });
 
+describe('update helper', () => {
+  // On the Pi, Chatter can write only into /opt/chatter/update/inbox. The root services outside Docker trust nothing
+  // from Chatter, so none of them runs a file from the update folder, and the health recorder never reads the inbox.
+  const inPi = 'tools/pi-image/in-pi';
+  const services = readdirSync(join(ROOT, inPi)).filter(file => file.endsWith('.service'));
+
+  it('finds the services of the Pi card', () => {
+    expect(services).toEqual(expect.arrayContaining(['chatter-update.service', 'chatter-pi-health.service', 'chatter-boot-log.service']));
+  });
+
+  it.each(services)('%s runs no file from the update folder that Chatter shares', service => {
+    const commands = read(`${inPi}/${service}`).split('\n').filter(line => /^Exec\w*=/.test(line));
+    expect(commands.length).toBeGreaterThan(0);
+    for (const command of commands) expect(command).not.toContain('/opt/chatter/update/');
+  });
+
+  it('the health recorder does not read the inbox', () => {
+    expect(read(`${inPi}/pi-health.sh`)).not.toContain('inbox');
+  });
+
+  // A unit that the card image copies, but that is not enabled, never runs on the Pi
+  it('install-docker.sh enables each unit of the card that has an [Install] section', () => {
+    const units = readdirSync(join(ROOT, inPi)).filter(file => /\.(service|path|timer)$/.test(file))
+      .filter(unit => /^\[Install\]$/m.test(read(`${inPi}/${unit}`)));
+    const enableCommand = /^systemctl enable ((?:.*\\\n)*.*)$/m.exec(read(`${inPi}/install-docker.sh`))?.[1] ?? '';
+    const enabled = enableCommand.split(/[\s\\]+/).filter(Boolean);
+    expect(units).toEqual(expect.arrayContaining(['chatter.service', 'chatter-pi-health.service', 'chatter-boot-log.service']));
+    expect(enabled).toEqual(expect.arrayContaining(units));
+  });
+});
+
 describe('closed ports', () => {
   // VictoriaMetrics (8428), vmalert (8880) and the alert port (3002) have no login.
   const noLoginPorts = [8428, 8880, 3002];
-  const thisComputerOnly = ['127.0.0.1', 'localhost', '::1'];
+  // Docker Compose accepts only an IP address as the host address, so "localhost" is not in this list.
+  const thisComputerOnly = ['127.0.0.1', '::1'];
   it('finds the compose files', () => {
-    expect(composeFiles).toContain('docker-compose.yml');
+    // A new compose file makes this test fail. Then add it here, and to mergedFiles if Docker Compose merges it.
+    expect([...composeFiles].sort()).toEqual([
+      'docker-compose.aginte-sidecar.yml',
+      'docker-compose.build.yml',
+      'docker-compose.dev.yml',
+      'docker-compose.yml',
+      'tools/pi-image/in-pi/docker-compose.override.yml',
+    ]);
   });
 
-  it.each(composeFiles)('uses no variable in a port of %s, so that this test can read each port', file => {
-    const withVariable = Object.values(compose(file).services ?? {})
-      .flatMap(({ ports = [] }) => ports)
-      .filter(port => JSON.stringify(port).includes('$'));
-    expect(withVariable).toEqual([]);
+  // A user can set a variable of a port in a ".env" file, to any text. So a variable may set only the host address:
+  // the host port and the container port must be plain text in the file. The tests also read each port with the
+  // variables not set, empty, and set to an address or to a hostile value, one at a time and all together.
+  // A variable syntax that the test cannot read makes the test fail.
+  const portsOf = (file: string) =>
+    Object.entries(compose(file).services ?? {}).flatMap(([service, { ports = [] }]) => ports.map(port => ({ service, port })));
+  const networkAddress = '192.0.2.10';
+  const values = [
+    '',
+    networkAddress,
+    '[2001:db8::1]',
+    '0.0.0.0:8428:8428',
+    '0.0.0.0:3002:3002/udp',
+    '1.2.3.4/udp',
+    '1.2.3.4,5',
+    '127.0.0.1:3002:3002,8428',
+    'a b',
+    '1.2.3.4\n- 3002:3002',
+  ];
+  const environmentsOf = (port: ComposePort) => {
+    const names = variablesIn(JSON.stringify(port));
+    const all = (value: string) => Object.fromEntries(names.map(name => [name, value]));
+    const oneSet = (value: string) => names.map(name => ({ [name]: value }));
+    return [{}, ...values.flatMap(value => [all(value), ...oneSet(value)])];
+  };
+  const sameContainerPorts = (a: OpenedPorts, b: OpenedPorts) => JSON.stringify(a.containerPorts) === JSON.stringify(b.containerPorts);
+  const withVariables = (file: string) => portsOf(file).filter(({ port }) => variablesIn(JSON.stringify(port)).length > 0);
+  const named = ({ service, port }: { service: string; port: ComposePort }) => `${service}: ${JSON.stringify(port)}`;
+
+  // The web port of Chatter (a deployed install opens http://chatter.local or http://localhost with no port). A user whose
+  // port 80 is taken sets CHATTER_WEB_PORT in ".env", so only this entry may take its host port from a variable.
+  const webPort = '${CHATTER_BIND_ADDRESS:-}${CHATTER_BIND_ADDRESS:+:}${CHATTER_WEB_PORT:-80}:3001';
+  const isWebPort = (file: string) => (entry: { service: string; port: ComposePort }) =>
+    file === 'docker-compose.yml' && entry.service === 'chatterbox' && entry.port === webPort;
+
+  it.each(composeFiles)('uses a variable in a port of %s only for the host address', file => {
+    const others = withVariables(file).filter(entry => !isWebPort(file)(entry));
+    const inPorts = others.filter(({ port }) => variableInPorts(port));
+    expect(inPorts.map(named)).toEqual([]);
+
+    const notOnlyAddress = others.filter(({ port }) => {
+      const unset = portsOpened(port);
+      const set = portsOpened(port, Object.fromEntries(variablesIn(JSON.stringify(port)).map(name => [name, networkAddress])));
+      return set.hostIp !== networkAddress || environmentsOf(port).some(environment => !sameContainerPorts(portsOpened(port, environment), unset));
+    });
+    expect(notOnlyAddress.map(named)).toEqual([]);
+  });
+
+  it('lets only CHATTER_WEB_PORT set the host port of the web port, and no variable set its container port', () => {
+    expect(portsOf('docker-compose.yml').filter(isWebPort('docker-compose.yml'))).toHaveLength(1);
+    expect(variablesIn(webPort).sort()).toEqual(['CHATTER_BIND_ADDRESS', 'CHATTER_WEB_PORT']);
+    expect(variableInContainerPort(webPort)).toBe(false);
+    // CHATTER_BIND_ADDRESS sets only the host address, as in the other entries.
+    expect(variableInPorts(webPort.replace('${CHATTER_WEB_PORT:-80}', '80'))).toBe(false);
+    for (const environment of environmentsOf(webPort)) {
+      expect(portsOpened(webPort, environment).containerPorts).toEqual([3001]);
+    }
+    expect(portsOpened(webPort, { CHATTER_BIND_ADDRESS: networkAddress, CHATTER_WEB_PORT: '8080' }).hostIp).toBe(networkAddress);
   });
 
   it('publishes no port of VictoriaMetrics or vmalert in docker-compose.yml', () => {
@@ -92,16 +207,75 @@ describe('closed ports', () => {
     expect(services.vmalert.ports).toBeUndefined();
   });
 
-  it.each(composeFiles)('publishes a port with no login in %s only to this computer', file => {
-    const opened = Object.entries(compose(file).services ?? {}).flatMap(([service, { ports = [] }]) =>
-      ports
-        .filter(port => {
-          const { hostIp, containerPorts } = portsOpened(port);
-          return !thisComputerOnly.includes(hostIp) && containerPorts.some(p => noLoginPorts.includes(p));
-        })
-        .map(port => `${service}: ${JSON.stringify(port)}`),
-    );
+  it.each(composeFiles)('publishes a port with no login in %s only to this computer, with and without the variables', file => {
+    const opened = portsOf(file)
+      .filter(({ port }) =>
+        environmentsOf(port)
+          .map(environment => portsOpened(port, environment))
+          .some(({ hostIp, containerPorts }) => !thisComputerOnly.includes(hostIp) && containerPorts.some(p => noLoginPorts.includes(p))),
+      )
+      .map(named);
     expect(opened).toEqual([]);
+  });
+
+  // Each deployed install (the Pi card, and the Docker package on a computer) publishes the web port: host port 80, or
+  // CHATTER_WEB_PORT, so a user can open http://chatter.local or http://localhost with no port. It also keeps port 3001.
+  // The web port uses the host address of port 3001, so CHATTER_BIND_ADDRESS=127.0.0.1 (a proxy) closes both.
+  // The Pi override and docker-compose.build.yml are merged with docker-compose.yml, so they get the web port from it.
+  // docker-compose.dev.yml (development) keeps only port 3001.
+  it.each(composeFiles)('publishes host port 80 in %s only for chatterbox in docker-compose.yml, and only to port 3001', file => {
+    const onPort80 = portsOf(file)
+      .filter(({ port }) => environmentsOf(port).some(environment => publishedPorts(port, environment).includes(80)))
+      .map(named);
+    expect(onPort80).toEqual(file === 'docker-compose.yml' ? [`chatterbox: ${JSON.stringify(webPort)}`] : []);
+  });
+
+  // The update helper checks Chatter at 127.0.0.1:3001, so host port 3001 must go to port 3001 of Chatter.
+  const mainChatterPorts = compose('docker-compose.yml').services.chatterbox.ports ?? [];
+  it('publishes host port 3001 to port 3001 of chatterbox in docker-compose.yml', () => {
+    const to3001 = mainChatterPorts.filter(port => publishedPorts(port).includes(3001));
+    expect(to3001).toHaveLength(1);
+    expect(portsOpened(to3001[0]).containerPorts).toEqual([3001]);
+  });
+
+  it('opens the web port on the same host address as port 3001, with and without the variables', () => {
+    const port3001 = mainChatterPorts.find(port => publishedPorts(port).includes(3001));
+    expect(port3001).toBeDefined();
+    expect(mainChatterPorts).toContain(webPort);
+    for (const webPortValue of [undefined, '', '8080']) {
+      for (const environment of [{}, ...values.map(value => ({ CHATTER_BIND_ADDRESS: value }))]) {
+        const withWebPort = { ...environment, CHATTER_WEB_PORT: webPortValue };
+        expect(portsOpened(webPort, withWebPort).hostIp).toBe(portsOpened(port3001!, withWebPort).hostIp);
+      }
+    }
+    expect(portsOpened(webPort, { CHATTER_BIND_ADDRESS: '127.0.0.1' }).hostIp).toBe('127.0.0.1');
+  });
+
+  it('publishes host port 80 by default, and the port of CHATTER_WEB_PORT when it is set', () => {
+    expect(publishedPorts(webPort)).toEqual([80]);
+    expect(publishedPorts(webPort, { CHATTER_WEB_PORT: '' })).toEqual([80]);
+    expect(publishedPorts(webPort, { CHATTER_WEB_PORT: '8080' })).toEqual([8080]);
+  });
+
+  // The comments of docker-compose.yml tell a user how to open Chatter. Each deployed install opens it with no port.
+  it('gives no localhost:3001 address in the comments of docker-compose.yml', () => {
+    const comments = read('docker-compose.yml')
+      .split('\n')
+      .filter(line => line.trimStart().startsWith('#'));
+    expect(comments.filter(line => line.includes('localhost:3001'))).toEqual([]);
+  });
+
+  // docker-compose.yml has the ports. A second host port 80 (or 3001) in the override is a duplicate, and it can stop
+  // Chatter on the Pi card.
+  const piOverride = 'tools/pi-image/in-pi/docker-compose.override.yml';
+  it('publishes no port in the Pi override', () => {
+    expect(compose(piOverride).services.chatterbox.ports).toBeUndefined();
+  });
+
+  // "!override" or "!reset" on "ports:" replaces the ports of docker-compose.yml, so port 3001 closes on the Pi card,
+  // and the update helper cannot reach Chatter.
+  it('adds to the ports of docker-compose.yml in the Pi override, and does not replace them', () => {
+    expect(read(piOverride)).not.toMatch(/!(override|reset)\b/);
   });
 });
 
@@ -138,8 +312,7 @@ describe('history network', () => {
   });
 
   // Docker Compose adds the "networks:" of a file that it merges with docker-compose.yml to the networks of
-  // docker-compose.yml. docker-compose.dev.yml is a different project (chatter-dev), so it is not in this list.
-  const mergedFiles = composeFiles.filter(file => !['docker-compose.yml', 'docker-compose.dev.yml'].includes(file));
+  // docker-compose.yml.
 
   it('finds the files that Docker Compose merges with docker-compose.yml', () => {
     expect(mergedFiles).toEqual(
@@ -157,18 +330,151 @@ describe('history network', () => {
   });
 });
 
+describe('container privileges', () => {
+  // A program that takes control of a container (for example through a bad FOCAS library or a bug in node-opcua)
+  // must not get more rights than the container uses. Chatter, VictoriaMetrics and vmalert need no Linux capability:
+  // they open only ports above 1024. Each one writes only files that it owns, and reads only files that it owns or that
+  // all users can read. VictoriaMetrics runs as root and made each file in its volume, also in an old volume.
+  // What the settings stop:
+  // - chatterbox runs as the user node. With no-new-privileges and no capabilities, a setuid program (for example su
+  //   or mount) does not give it root.
+  // - VictoriaMetrics and vmalert run as root. Without capabilities, root in them cannot ignore the rights of a file,
+  //   and cannot send false packets on the network "history" (for example to change the alerts to chatterbox:3002,
+  //   or the history that Chatter writes).
+  const main = compose('docker-compose.yml');
+  const services = Object.entries(main.services);
+  // The lowest and the highest pids_limit. Below the lowest, a busy Chatter could not start a thread.
+  // "0" and "-1" mean no limit. No test measures the threads: the hardware check in the pull request does.
+  const fewestPids = 64;
+  const mostPids = 1024;
+  // Settings that give a container more rights, or access to the processes, devices or kernel settings of the computer.
+  // deploy can set a pids limit too (deploy.resources.limits.pids).
+  const hostAccessKeys = ['cap_add', 'cgroup', 'deploy', 'device_cgroup_rules', 'devices', 'ipc', 'pid', 'privileged', 'sysctls', 'userns_mode'];
+  // Docker Compose adds the cap_add and security_opt of a merged file to those of docker-compose.yml,
+  // and the other settings of a merged file replace those of docker-compose.yml.
+  const privilegeKeys = [...hostAccessKeys, 'cap_drop', 'pids_limit', 'security_opt', 'user'];
+  const privilegesChangedIn = (file: ComposeFile) =>
+    Object.entries(file.services ?? {}).flatMap(([name, service]) =>
+      privilegeKeys.filter(key => key in service).map(key => `${name}: ${key}`),
+    );
+  const volumeSources = (file: ComposeFile) =>
+    Object.values(file.services ?? {}).flatMap(({ volumes = [] }) =>
+      volumes.map(volume => (typeof volume === 'string' ? volume.split(':')[0] : volume.source ?? '')),
+    );
+
+  it('finds the three services', () => {
+    expect(Object.keys(main.services)).toEqual(expect.arrayContaining(['chatterbox', 'victoriametrics', 'vmalert']));
+  });
+
+  it.each(services)('drops all the capabilities of %s', (_, service) => {
+    expect(service.cap_drop).toEqual(['ALL']);
+  });
+
+  it.each(services)('gives %s no capability back, no privileged mode and no access to the computer', (_, service) => {
+    expect(hostAccessKeys.filter(key => key in service)).toEqual([]);
+  });
+
+  it('runs chatterbox as the user of the image (node), not as a user from docker-compose.yml', () => {
+    expect(main.services.chatterbox).not.toHaveProperty('user');
+  });
+
+  it.each(services)('stops a program in %s from getting more rights through setuid or file capabilities', (_, service) => {
+    // Only this option: for example seccomp:unconfined or apparmor:unconfined would remove a protection.
+    expect(service.security_opt).toEqual(['no-new-privileges:true']);
+  });
+
+  it.each(services)('limits the number of processes and threads of %s', (_, service) => {
+    expect(Number.isInteger(service.pids_limit)).toBe(true);
+    expect(service.pids_limit).toBeGreaterThanOrEqual(fewestPids);
+    expect(service.pids_limit).toBeLessThanOrEqual(mostPids);
+  });
+
+  it.each(composeFiles)('mounts no Docker socket in %s', file => {
+    expect(volumeSources(compose(file)).filter(source => /docker\.sock/.test(source))).toEqual([]);
+  });
+
+  it.each(mergedFiles)('changes no privilege in %s, so the settings of docker-compose.yml apply', file => {
+    expect(privilegesChangedIn(compose(file))).toEqual([]);
+  });
+
+  it('finds a privilege that a merged file adds through a YAML merge key', () => {
+    const text = 'x-more: &more\n  cap_add: [NET_RAW]\n  pid: host\nservices:\n  chatterbox:\n    <<: *more\n';
+    expect(privilegesChangedIn(parseCompose(text))).toEqual(['chatterbox: cap_add', 'chatterbox: pid']);
+  });
+
+  it('finds a Docker socket in the long volume syntax', () => {
+    const text = 'services:\n  chatterbox:\n    volumes:\n      - type: bind\n        source: /var/run/docker.sock\n        target: /s\n';
+    expect(volumeSources(parseCompose(text))).toEqual(['/var/run/docker.sock']);
+  });
+});
+
+describe('Aginte sidecar', () => {
+  // docker-compose.aginte-sidecar.yml is its own project. It does not merge with docker-compose.yml,
+  // so it must set its own ports and its own container limits.
+  const file = 'docker-compose.aginte-sidecar.yml';
+  const sidecar = compose(file).services.chatterbox;
+
+  it('stays out of the files that Docker Compose merges with docker-compose.yml', () => {
+    expect(mergedFiles).not.toContain(file);
+  });
+
+  it('publishes only 127.0.0.1:3001, with no VictoriaMetrics and no vmalert', () => {
+    expect(sidecar.ports).toEqual(['127.0.0.1:3001:3001']);
+    expect(compose(file).services.victoriametrics).toBeUndefined();
+    expect(compose(file).services.vmalert).toBeUndefined();
+    expect(sidecar.volumes).toContain('aginte-chatter-data:/app/data');
+    expect(sidecar.volumes).not.toContain('chatterbox-data:/app/data');
+  });
+
+  it('turns off the web UI, the machine history, and the GitHub update check', () => {
+    expect(sidecar.environment).toMatchObject({
+      WEB_DIR: '',
+      CHATTER_DISABLE_WEB_UI: '1',
+      CHATTER_DISABLE_HISTORY: '1',
+      CHATTER_DISABLE_UPDATE_CHECK: '1',
+    });
+  });
+
+  it('drops all capabilities and limits processes', () => {
+    expect(sidecar.cap_drop).toEqual(['ALL']);
+    expect(sidecar.security_opt).toEqual(['no-new-privileges:true']);
+    expect(sidecar.pids_limit).toBe(256);
+    expect(sidecar).not.toHaveProperty('user');
+  });
+});
+
 describe('facts that the docs quote', () => {
-  // The docs tell users to run "docker logs chatterbox", and to change "3001:3001" to "127.0.0.1:3001:3001".
+  // The docs tell users to run "docker logs chatterbox", and to set CHATTER_BIND_ADDRESS in a ".env" file.
   const { services } = compose('docker-compose.yml');
+  const chatterPorts = (environment: Record<string, string>) =>
+    (services.chatterbox?.ports ?? []).map(port => interpolate(String(port), environment));
 
   it('keeps the container name chatterbox in docker-compose.yml', () => {
     expect(services).toHaveProperty('chatterbox');
     expect(services.chatterbox.container_name).toBe('chatterbox');
   });
 
-  it('publishes the port of Chatter as "3001:3001" in docker-compose.yml', () => {
-    expect(services).toHaveProperty('chatterbox');
-    expect(services.chatterbox.ports).toContain('3001:3001');
+  it('publishes the ports of Chatter as "3001:3001" and "80:3001" when CHATTER_BIND_ADDRESS is not set, so on all IPv4 and IPv6 addresses', () => {
+    expect(chatterPorts({})).toEqual(['3001:3001', '80:3001']);
+    expect(chatterPorts({ CHATTER_BIND_ADDRESS: '' })).toEqual(['3001:3001', '80:3001']);
+  });
+
+  it('publishes the web port as "8080:3001" when CHATTER_WEB_PORT=8080', () => {
+    expect(chatterPorts({ CHATTER_WEB_PORT: '8080' })).toEqual(['3001:3001', '8080:3001']);
+  });
+
+  it('opens port 3001 with no host address when CHATTER_BIND_ADDRESS is not set, so Docker uses all addresses', () => {
+    expect(portsOpened(services.chatterbox.ports?.[0] ?? '', {})).toEqual({ hostIp: '', containerPorts: [3001] });
+  });
+
+  it.each([
+    ['192.168.10.5', '192.168.10.5'],
+    ['127.0.0.1', '127.0.0.1'],
+    ['[::1]', '::1'],
+    ['[fd00::5]', 'fd00::5'],
+  ])('publishes the ports of Chatter only on CHATTER_BIND_ADDRESS=%s', (address, hostIp) => {
+    expect(chatterPorts({ CHATTER_BIND_ADDRESS: address })).toEqual([`${address}:3001:3001`, `${address}:80:3001`]);
+    expect(portsOpened(services.chatterbox.ports?.[0] ?? '', { CHATTER_BIND_ADDRESS: address })).toEqual({ hostIp, containerPorts: [3001] });
   });
 });
 
@@ -512,20 +818,22 @@ describe('test runs', () => {
     expect(projects).toContain(`'tools/${name}'`);
   });
 
-  // npm test does not run the shell tests of the Pi card and of the release scripts (some need Linux or Docker).
+  // npm test does not run the shell tests of the Pi card, of the release scripts and of VictoriaMetrics (some need Linux
+  // or Docker).
   // Only a workflow runs them, so a test script that no workflow runs never runs. The *.lib.sh files and
   // in-linux.sh are helpers, not tests. Only the run text of the steps counts, not a comment.
-  const shellTests = ['tools/pi-image/test', 'tools/release/test'].flatMap(dir =>
+  const shellTests = ['tools/pi-image/test', 'tools/release/test', 'tools/victoria-test'].flatMap(dir =>
     readdirSync(join(ROOT, dir)).filter(file => file.endsWith('.test.sh')).map(file => `${dir}/${file}`),
   );
   const runText = workflowFiles
     .flatMap(file => Object.values(workflow(file).jobs).flatMap(job => (job.steps ?? []).map(step => step.run ?? '')))
     .join('\n');
 
-  it('finds the shell tests of the Pi card and of the release scripts', () => {
+  it('finds the shell tests of the Pi card, of the release scripts and of VictoriaMetrics', () => {
     expect(shellTests).toEqual(expect.arrayContaining([
       'tools/pi-image/test/update-chatter-check.test.sh',
       'tools/release/test/check-tag-on-main.test.sh',
+      'tools/victoria-test/old-volume.test.sh',
     ]));
   });
 

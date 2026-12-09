@@ -13,7 +13,7 @@ export default defineConfig({
   cleanUrls: true,
   lastUpdated: true,
   srcExclude: ['**/README.md'],
-  // http://localhost:3001 and the like are correct links for the reader's own computer.
+  // http://localhost and the like are correct links for the reader's own computer.
   ignoreDeadLinks: 'localhostLinks',
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }]],
 
@@ -43,6 +43,7 @@ export default defineConfig({
         text: 'Guide',
         items: [
           { text: 'Get started', link: '/guide/get-started' },
+          { text: 'Aginte sidecar', link: '/guide/aginte-sidecar' },
           { text: 'AI agent skills', link: '/guide/ai-agents' },
           { text: 'FANUC machines', link: '/guide/fanuc' },
           { text: 'Siemens machines', link: '/guide/siemens' },
@@ -66,6 +67,7 @@ export default defineConfig({
           { text: 'Run from source', link: '/develop/' },
           { text: 'Fake machines', link: '/develop/fake-machines' },
           { text: 'Pi card image', link: '/develop/pi-image' },
+          { text: 'If the update key leaks', link: '/develop/update-key-leak' },
           { text: 'Brother connector', link: '/develop/brother-connector' },
         ],
       },

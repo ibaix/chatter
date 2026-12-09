@@ -194,6 +194,11 @@ export class UpdateService {
     return this.folder.network();
   }
 
+  /** The journal of the last start and of the start before it, which the Pi card writes (see UpdateFolder) */
+  previousBootLogPaths(): string[] {
+    return this.folder.previousBootLogPaths();
+  }
+
   /** The last lines of the helper log, or null when the helper does not write it */
   helperLog(): Promise<string | null> {
     return this.folder.helperLog();

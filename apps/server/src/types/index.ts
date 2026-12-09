@@ -6,9 +6,11 @@ import type {
   MachineUpdate,
   MacroConfig,
   MTConnectMachineData,
+  OpcUaCertificateChange,
   OpcUaSecurity,
   PollTimings,
   SiemensMachineData,
+  UploadAction,
 } from '@local-chatter/shared';
 
 // ============================================
@@ -33,6 +35,7 @@ export type {
   MacroConfig,
   MTConnectMachineData,
   MTConnectMachineUpdate,
+  OpcUaCertificateChange,
   OpcUaSecurity,
   SiemensMachineData,
   SiemensMachineUpdate,
@@ -94,6 +97,8 @@ export interface SiemensMachineConfig extends BaseMachineConfig {
   opcuaUser?: string;
   opcuaPassword?: string;
   opcuaSecurity?: OpcUaSecurity;
+  /** The thumbprint of the OPC UA certificate of the control that Chatter trusts. Only the database sets it, never a request. */
+  opcuaServerThumbprint?: string;
   /** R parameters to read: location 5 is R5 */
   macros?: MacroConfig[];
 }
@@ -169,6 +174,12 @@ export interface SiemensMachineStatus extends BaseMachineStatus {
   /** Only whether an OPC UA password is saved. The password itself never leaves the server. */
   hasOpcuaPassword: boolean;
   opcuaSecurity: OpcUaSecurity;
+  /** The thumbprint of the trusted certificate of the control, or null before the first connect */
+  opcuaServerThumbprint: string | null;
+  /** Set while the control shows a different certificate, so Chatter does not connect */
+  opcuaCertificateChanged?: OpcUaCertificateChange;
+  /** Set while a user logs in with Security None (F-11, D6). Chatter still connects and saves the settings. */
+  opcuaSecurityWarning?: string;
   data: SiemensMachineData;
 }
 
@@ -281,6 +292,7 @@ export interface SiemensMachineRow {
   opcua_user: string;
   opcua_password: string;
   opcua_security: string;
+  opcua_server_thumbprint: string | null;
   ftp_port: number;
   ftp_user: string;
   ftp_password: string;
@@ -304,6 +316,10 @@ export interface UploadEventRow {
   file_id: number;
   target_name: string | null;
   remote_path: string;
+  action: UploadAction;
+  /** Null for a row from before Chatter recorded who sent a file */
+  uploaded_by: string | null;
+  address: string | null;
   /** Stored gzipped (Buffer) and becomes text after it is unzipped. Not selected by the list query, so absent there. */
   file_content: Buffer | string | null;
   uploaded_at: string;

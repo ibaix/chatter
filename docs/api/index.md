@@ -1,7 +1,7 @@
 # API overview
 
 Chatter has an HTTP API. The web app uses it, and your own programs can use it too.
-Each endpoint starts with `/api`. The default port is `3001`.
+Each endpoint starts with `/api`. Use the address that opens Chatter in the browser, for example `http://chatter.local` or `http://localhost`. Port 3001 also works, for older bookmarks and tools.
 
 ## Login
 
@@ -9,7 +9,7 @@ Every endpoint needs a Chatter login, except `/api/health` and `/api/auth/*`.
 The web app logs in with a cookie. A program sends the username and password with each request (HTTP Basic):
 
 ```bash
-curl -u <username>:<password> http://localhost:3001/api/machines
+curl -u <username>:<password> http://localhost/api/machines
 ```
 
 A request with no login, or a wrong login, gets `401`.

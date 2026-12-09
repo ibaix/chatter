@@ -1,6 +1,6 @@
 name: Pi update helper
 
-# Runs the shell tests of the Pi card: the update helper on the Pi (tools/pi-image/in-pi/update-chatter.sh),
+# Runs the shell tests of the Pi card: the update helper on the Pi (tools/pi-image/in-pi/update-chatter.sh), the health recorder,
 # the round trip with the release script, and the scripts that build the card. It also runs the shell tests of the
 # release scripts (tools/release/test). npm test does not run them.
 # The helper tests need Linux tools and run in a Debian container (tools/pi-image/test/in-linux.sh).
@@ -46,7 +46,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Test the update helper, the round trip, and the card folders
+      - name: Test the update helper, the round trip, the card folders, and the health recorder
         run: |
           tools/pi-image/test/in-linux.sh \
             tools/pi-image/test/update-chatter-check.test.sh \
@@ -54,7 +54,8 @@ jobs:
             tools/pi-image/test/update-chatter-recover.test.sh \
             tools/pi-image/test/update-chatter-diagnostics.test.sh \
             tools/pi-image/test/update-file-round-trip.test.sh \
-            tools/pi-image/test/customize-update.test.sh
+            tools/pi-image/test/customize-update.test.sh \
+            tools/pi-image/test/pi-health.test.sh
 
       # Each script runs, also when one before it fails, so the log shows all the failures
       - name: Test the card build scripts and the update folder mounts

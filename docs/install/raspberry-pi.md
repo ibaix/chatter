@@ -71,10 +71,11 @@ The Chatter card is Raspberry Pi OS Lite (32-bit) with Docker and Chatter on it.
    :::
 4. Put the card in the Pi, and connect the power.
 5. Wait about 10 minutes. At the first start, the Pi loads Chatter from the card. Later starts are faster.
-6. Open `http://chatter.local:3001`. Did you give the Pi another hostname in step 3? Then put that name in place of `chatter`, for example `http://shop-pi.local:3001`.
+6. Open `http://chatter.local`. Did you give the Pi another hostname in step 3? Then put that name in place of `chatter`, for example `http://shop-pi.local`.
 
    ::: info If the page does not open:
-   - Use `http://<the Pi's IP address>:3001`. Your router's device list shows the IP address.
+   - Use `http://<the Pi's IP address>`. Your router's device list shows the IP address.
+   - Your card has a version older than 1.9.0? Add `:3001` to the address, for example `http://chatter.local:3001`. After an update to version 1.9.0 or newer, the address with no port works too. See [Port 80 and port 3001](#port-80-and-port-3001).
    - Chrome on a Mac shows a blank page? Open `chrome://net-internals/#dns`, and click **Clear host cache**.
    :::
 7. Do the steps in [Get started](../guide/get-started.md).
@@ -87,6 +88,14 @@ On the Pi, Chatter is in `/opt/chatter`, and `chatter.service` starts it. To see
 For a `docker` command in these docs, first run `cd /opt/chatter`, and put `sudo` before `docker`.
 
 To update Chatter on the Pi, see [Update Chatter](../guide/update.md).
+
+### Port 80 and port 3001
+
+Chatter uses port 80, the usual port of a web page. So the address needs no port number, for example `http://chatter.local`. Port 3001 also works, for older bookmarks and tools. The update helper checks Chatter on port 3001 after an update, so keep port 3001 open.
+
+Version 1.9.0 and newer open port 80. Older versions use only port 3001. An update to version 1.9.0 or newer gives the card port 80 too, because each update brings a new `docker-compose.yml`. Do you already have a `DOCKER-USER` rule for port 3001? It does not stop port 80. Replace it with the new rule before you update. See [Limit who can reach Chatter](../security.md#limit-who-can-reach-chatter).
+
+Does a different program on the Pi need port 80, for example a web server? Then first move Chatter to a different port. See [Port 80 is in use](../guide/update.md#port-80-is-in-use). If that program holds port 80, Chatter does not start. Then port 3001 does not answer either. For a reverse proxy on the Pi, see [Use HTTPS](../guide/https.md).
 
 **Turn off Chatter:** on the Pi (over SSH, or with a keyboard), run `sudo shutdown -h now`. When the green light stops blinking, disconnect the power. A red light can stay on.
 Your data stays on the card, and Chatter starts again by itself when the Pi gets power.

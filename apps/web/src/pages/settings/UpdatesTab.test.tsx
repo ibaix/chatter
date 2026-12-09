@@ -97,10 +97,34 @@ describe('UpdatesTab', () => {
     expect(link).toHaveAttribute('target', '_blank');
   });
 
+  it('links to the port 80 steps in the docs, for a Chatter that does not start after the update', async () => {
+    await renderTab(report({ helper: null, freeBytes: null }));
+
+    const text = screen.getByText(/Chatter does not start\?/);
+    expect(text).toHaveClass('text-primary-text');
+    const link = screen.getByRole('link', { name: 'Port 80 is in use' });
+    expect(text).toContainElement(link);
+    expect(link).toHaveAttribute('href', 'https://toolpath.github.io/chatter/guide/update#port-80-is-in-use');
+    expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('shows the port 80 link only on a computer, not on the Pi card', async () => {
+    await renderTab(report());
+
+    expect(screen.queryByRole('link', { name: 'Port 80 is in use' })).not.toBeInTheDocument();
+  });
+
   it('says to keep a copy of the alert rules too', async () => {
     await renderTab(report({ helper: null, freeBytes: null }));
 
     expect(screen.getAllByText('vmalert/rules.yml')).not.toHaveLength(0);
+  });
+
+  it('says to keep the .env file in the chatter folder, so the CHATTER_BIND_ADDRESS setting stays', async () => {
+    await renderTab(report({ helper: null, freeBytes: null }));
+
+    expect(screen.getByText('.env')).toBeInTheDocument();
+    expect(screen.getByText(/Keep it in the/).textContent).toMatch(/Do you have a \.env file\? Keep it in the chatter folder\./);
   });
 
   it('also shows the commands for Chatter installed with only the docker-compose.yml file', async () => {

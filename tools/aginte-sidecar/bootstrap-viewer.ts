@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { newPasswordProblem } from '@local-chatter/shared';
 
-const MIN_PASSWORD_LENGTH = 8;
 const DEFAULT_URL = 'http://127.0.0.1:3001';
 
 export interface BootstrapOptions {
@@ -29,12 +29,14 @@ export class BootstrapError extends Error {
 
 /** Read the bootstrap settings from the environment. Passwords stay out of argv. */
 export function readBootstrapOptions(env: NodeJS.ProcessEnv): BootstrapOptions {
+  const adminUsername = requiredText(env.CHATTER_ADMIN_USERNAME, 'CHATTER_ADMIN_USERNAME');
+  const viewerUsername = requiredText(env.CHATTER_VIEWER_USERNAME, 'CHATTER_VIEWER_USERNAME');
   return {
     url: loopbackOrigin(env.CHATTER_URL?.trim() || DEFAULT_URL),
-    adminUsername: requiredText(env.CHATTER_ADMIN_USERNAME, 'CHATTER_ADMIN_USERNAME'),
-    adminPassword: requiredPassword(env.CHATTER_ADMIN_PASSWORD, 'CHATTER_ADMIN_PASSWORD'),
-    viewerUsername: requiredText(env.CHATTER_VIEWER_USERNAME, 'CHATTER_VIEWER_USERNAME'),
-    viewerPassword: requiredPassword(env.CHATTER_VIEWER_PASSWORD, 'CHATTER_VIEWER_PASSWORD'),
+    adminUsername,
+    adminPassword: requiredPassword(env.CHATTER_ADMIN_PASSWORD, 'CHATTER_ADMIN_PASSWORD', adminUsername),
+    viewerUsername,
+    viewerPassword: requiredPassword(env.CHATTER_VIEWER_PASSWORD, 'CHATTER_VIEWER_PASSWORD', viewerUsername),
   };
 }
 
@@ -46,9 +48,9 @@ export function readBootstrapOptions(env: NodeJS.ProcessEnv): BootstrapOptions {
 export async function bootstrapViewer(options: BootstrapOptions, fetchImpl: FetchLike = fetch): Promise<void> {
   const url = loopbackOrigin(options.url);
   const adminUsername = requiredText(options.adminUsername, 'CHATTER_ADMIN_USERNAME');
-  const adminPassword = requiredPassword(options.adminPassword, 'CHATTER_ADMIN_PASSWORD');
+  const adminPassword = requiredPassword(options.adminPassword, 'CHATTER_ADMIN_PASSWORD', adminUsername);
   const viewerUsername = requiredText(options.viewerUsername, 'CHATTER_VIEWER_USERNAME');
-  const viewerPassword = requiredPassword(options.viewerPassword, 'CHATTER_VIEWER_PASSWORD');
+  const viewerPassword = requiredPassword(options.viewerPassword, 'CHATTER_VIEWER_PASSWORD', viewerUsername);
 
   const status = await call(fetchImpl, `${url}/api/auth/status`);
   if (status.code !== 200) throw new BootstrapError(`GET /api/auth/status failed with status ${status.code}.`);
@@ -59,7 +61,7 @@ export async function bootstrapViewer(options: BootstrapOptions, fetchImpl: Fetc
       body: JSON.stringify({ username: adminUsername, password: adminPassword }),
     });
     if (setup.code !== 200 && setup.code !== 201 && setup.code !== 409) {
-      throw new BootstrapError(`POST /api/auth/setup failed with status ${setup.code}.`);
+      throw failedCall('POST /api/auth/setup', setup);
     }
   }
 
@@ -78,7 +80,7 @@ export async function bootstrapViewer(options: BootstrapOptions, fetchImpl: Fetc
     body: JSON.stringify({ username: viewerUsername, password: viewerPassword, role: 'viewer' }),
   });
   if (created.code !== 200 && created.code !== 201 && created.code !== 409) {
-    throw new BootstrapError(`POST /api/settings/users failed with status ${created.code}.`);
+    throw failedCall('POST /api/settings/users', created);
   }
 
   const afterCreate = await listUsers(fetchImpl, url, adminUsername, adminPassword);
@@ -122,11 +124,26 @@ function requiredText(value: string | undefined, name: string): string {
   return text;
 }
 
-function requiredPassword(value: string | undefined, name: string): string {
-  if (value === undefined || value.length < MIN_PASSWORD_LENGTH) {
-    throw new BootstrapError(`${name} must have at least ${MIN_PASSWORD_LENGTH} characters.`);
+function requiredPassword(value: string | undefined, name: string, username: string): string {
+  const problem = newPasswordProblem(value ?? '', username);
+  if (value === undefined || problem) {
+    throw new BootstrapError(`${name}: ${problem ?? 'The password must have at least 8 characters'}.`);
   }
   return value;
+}
+
+/** The error text from a JSON reply, when Chatter sent one. The text has no password. */
+function errorText(body: unknown): string | null {
+  if (!body || typeof body !== 'object' || !('error' in body) || typeof body.error !== 'string') return null;
+  const text = body.error.trim();
+  if (text.length === 0 || text.length > 300) return null;
+  return text;
+}
+
+function failedCall(action: string, result: { code: number; body: unknown }): BootstrapError {
+  const detail = errorText(result.body);
+  const status = `${action} failed with status ${result.code}.`;
+  return new BootstrapError(detail ? `${status} ${detail}` : status);
 }
 
 /** Accept only an http(s) loopback origin. A public address stops the script. */

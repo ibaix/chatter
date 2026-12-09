@@ -11,5 +11,5 @@ The data of each event is JSON. Every 25 seconds, the server also sends a commen
 | `machine-removed` | `{ "id": "..." }` | the machine was removed |
 
 ```bash
-curl -N -u <username>:<password> http://localhost:3001/api/events
+curl -N -u <username>:<password> http://localhost/api/events
 ```

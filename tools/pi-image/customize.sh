@@ -104,6 +104,7 @@ copy_chatter() {
   install -m 755 "$IN_PI/load-images.sh" "$chatter_dir/"
   install -m 644 "$IN_PI/chatter.service" "$ROOT/etc/systemd/system/"
   copy_update_helper
+  copy_health_recorder
 }
 
 # The update helper runs as root, outside Docker. Chatter can write only into update/inbox/.
@@ -119,6 +120,16 @@ copy_update_helper() {
   install -d -m 700 "$chatter_dir/backups" "$state_dir"
   install -m 600 "$PAYLOAD/installed-version" "$state_dir/"
   copy_update_keys
+}
+
+# The health recorder runs as root, outside Docker. It reads only /proc, /sys and the journal. It writes
+# previous-boot.log into update/, which Chatter can read but not change. It never reads or runs a file of Chatter.
+# The journal setting keeps the journal on the card, so the kernel messages survive a power cut.
+copy_health_recorder() {
+  install -m 755 "$IN_PI/pi-health.sh" "$ROOT/opt/chatter/"
+  install -m 644 "$IN_PI/chatter-pi-health.service" "$IN_PI/chatter-boot-log.service" "$ROOT/etc/systemd/system/"
+  install -d -m 755 "$ROOT/etc/systemd/journald.conf.d"
+  install -m 644 "$IN_PI/journald-chatter.conf" "$ROOT/etc/systemd/journald.conf.d/chatter.conf"
 }
 
 # Copies the public keys that the helper uses to check the signature of an update file.

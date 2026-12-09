@@ -2,17 +2,22 @@ import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { Button } from '../../components/ui/Button';
 import { Field, SelectInput, TextInput } from '../../components/ui/fields';
 import { CloseIcon, PlusIcon } from '../../components/ui/icons';
+import { Notice } from '../../components/ui/Notice';
 import { AGENT_MAKERS } from '../../machines/machineStatus';
-import type { MacroConfig, MachineType, OpcUaSecurity } from '../../types';
-import { DEFAULT_MTCONNECT_PORT } from '../../types';
-import { DEFAULT_PORTS, ftpPasswordHint, opcuaPasswordHint, type EditFormState } from './editForm';
+import type { MacroConfig, Machine, OpcUaSecurity } from '../../types';
+import { DEFAULT_MTCONNECT_PORT, opcuaSecurityWarning } from '../../types';
+import { DEFAULT_PORTS, ftpPasswordHint, opcuaPasswordHint, type EditFormState, type PasswordHint } from './editForm';
+import { TrustedCertificate } from './opcuaCertificate';
 
 interface EditMachineFormProps {
-  machineType: MachineType;
+  /** The machine as the server has it. The form shows its type, and the trusted certificate of a Siemens control. */
+  machine: Machine;
   /** The server says only whether an FTP password is saved, never the password */
   hasFtpPassword: boolean;
   /** The same for the OPC UA password of a Siemens machine */
   hasOpcuaPassword?: boolean;
+  /** The settings as the server has them. A new address there needs each saved password again. */
+  saved: EditFormState;
   form: EditFormState;
   setForm: Dispatch<SetStateAction<EditFormState>>;
 }
@@ -37,7 +42,10 @@ function removeAt<T>(list: T[], index: number): T[] {
 }
 
 /** The settings of a machine. Each machine type shows its own fields. */
-function EditMachineForm({ machineType, hasFtpPassword, hasOpcuaPassword = false, form, setForm }: EditMachineFormProps) {
+function EditMachineForm({ machine, hasFtpPassword, hasOpcuaPassword = false, saved, form, setForm }: EditMachineFormProps) {
+  const machineType = machine.type;
+  // The same rule as the server, so the user sees the warning before the save
+  const securityWarning = opcuaSecurityWarning(form);
   const setField: FieldSetter = (field, value) => {
     setForm(prev => ({ ...prev, [field]: value }));
   };
@@ -59,7 +67,12 @@ function EditMachineForm({ machineType, hasFtpPassword, hasOpcuaPassword = false
             onChange={text => setField('focasPort', portOrDefault(text, DEFAULT_PORTS.focas))}
           />
         )}
-        {machineType === 'siemens' && <SiemensConnectionFields form={form} setField={setField} />}
+        {machineType === 'siemens' && (
+          <>
+            <SiemensConnectionFields form={form} setField={setField} />
+            <TrustedCertificate machine={machine} />
+          </>
+        )}
       </FieldGroup>
       {machineType === 'siemens' && (
         <FieldGroup legend="OPC UA login">
@@ -76,11 +89,12 @@ function EditMachineForm({ machineType, hasFtpPassword, hasOpcuaPassword = false
             label="OPC UA password"
             value={form.opcuaPassword}
             onChange={value => setField('opcuaPassword', value)}
-            hint={opcuaPasswordHint(form, hasOpcuaPassword)}
+            hint={opcuaPasswordHint(form, hasOpcuaPassword, saved)}
             hasSavedPassword={hasOpcuaPassword}
             isRemoving={form.removeOpcuaPassword}
             onToggleRemove={() => setField('removeOpcuaPassword', !form.removeOpcuaPassword)}
           />
+          {securityWarning && <Notice tone="info" title="Security warning" className="col-span-full">{securityWarning}</Notice>}
         </FieldGroup>
       )}
       <FieldGroup legend="FTP login">
@@ -90,7 +104,7 @@ function EditMachineForm({ machineType, hasFtpPassword, hasOpcuaPassword = false
           value={form.ftpPort}
           onChange={text => setField('ftpPort', portOrDefault(text, DEFAULT_PORTS.ftp))}
         />
-        <FtpLoginFields form={form} setField={setField} hasFtpPassword={hasFtpPassword} />
+        <FtpLoginFields form={form} setField={setField} hasFtpPassword={hasFtpPassword} saved={saved} />
       </FieldGroup>
       {machineType === 'fanuc' && <FanucFields form={form} setForm={setForm} setField={setField} />}
       <MacroList
@@ -293,7 +307,7 @@ function emptyMacroRow(): MacroConfig {
   return { location: '' as unknown as number, name: '' };
 }
 
-function FtpLoginFields({ form, setField, hasFtpPassword }: FieldsProps & { hasFtpPassword: boolean }) {
+function FtpLoginFields({ form, setField, hasFtpPassword, saved }: FieldsProps & { hasFtpPassword: boolean; saved: EditFormState }) {
   return (
     <>
       <TextField
@@ -309,7 +323,7 @@ function FtpLoginFields({ form, setField, hasFtpPassword }: FieldsProps & { hasF
         label="FTP password"
         value={form.ftpPassword}
         onChange={value => setField('ftpPassword', value)}
-        hint={ftpPasswordHint(form, hasFtpPassword)}
+        hint={ftpPasswordHint(form, hasFtpPassword, saved)}
         hasSavedPassword={hasFtpPassword}
         isRemoving={form.removeFtpPassword}
         onToggleRemove={() => setField('removeFtpPassword', !form.removeFtpPassword)}
@@ -323,7 +337,7 @@ interface PasswordFieldProps {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  hint: string;
+  hint: PasswordHint;
   /** The server says only whether a password is saved, never the password */
   hasSavedPassword: boolean;
   isRemoving: boolean;
@@ -338,7 +352,12 @@ function PasswordField({ id, label, value, onChange, hint, hasSavedPassword, isR
       label={label}
       hint={
         <>
-          {hint}{' '}
+          {/* The box is described by the hint, so a screen reader also tells to type the password again.
+              The live region is always there, so a screen reader also says the text when it comes. */}
+          <span aria-live="polite">
+            {hint.mustTypeAgain && <span className="font-semibold text-primary-text">{hint.text}</span>}
+          </span>
+          {!hint.mustTypeAgain && hint.text}{' '}
           {hasSavedPassword && (
             <button
               type="button"

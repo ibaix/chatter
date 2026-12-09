@@ -39,7 +39,11 @@ On Linux, an older Docker Engine lets other computers reach the alert port 3002 
    docker load -i images.tar
    docker compose up -d
    ```
-4. Open http://localhost:3001. From another computer on your network, use `http://<this computer's IP>:3001`.
+4. Open `http://localhost`. From another computer on your network, use `http://<this computer's IP>`.
+
+   Chatter uses port 80, so the address needs no port number. Is port 80 not available, for example because IIS or a web server uses it? Then Chatter does not start. See [Port 80 is in use](../guide/update.md#port-80-is-in-use). Port 3001 also works, for older bookmarks and tools.
+
+   Chatter answers on all the addresses of this computer. Does the computer have two networks, for example one for the office and one for the machines? To open Chatter on one network only, set `CHATTER_BIND_ADDRESS` to an IP address in a `.env` file. See [Publish Chatter on one address](../security.md#publish-chatter-on-one-address). When you update Chatter, keep the `.env` file in the `chatter` folder.
 5. Do the steps in [Get started](../guide/get-started.md).
 
 `chatter/README.txt` in the package has the same steps.

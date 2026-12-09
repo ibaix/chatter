@@ -22,6 +22,7 @@ import type { Auth } from './auth/Auth.js';
 import { authRoutes, isStillLoggedIn, loginOf, requireLogin } from './auth/authRoutes.js';
 import { sessionRoutes } from './auth/sessionRoutes.js';
 import { LoginLimiter } from './auth/LoginLimiter.js';
+import { usernameForLog } from './auth/unknownUsername.js';
 import { LoginLog } from './auth/loginLog.js';
 import { ProxySettings } from './auth/proxySettings.js';
 import { proxySettingsRoutes } from './routes/proxySettings.js';
@@ -38,6 +39,7 @@ import { memoryCheckSettingStore, ReleaseWatcher, releasesRepo } from './updates
 import { updateRoutes } from './routes/updates.js';
 import { Notifications } from './notifications/Notifications.js';
 import { notificationRoutes } from './routes/notifications.js';
+import { auditLog } from './logging/audit.js';
 import { ServerLog } from './logging/ServerLog.js';
 import { logRoutes } from './routes/logs.js';
 import { ConnectionLog } from './logging/ConnectionLog.js';
@@ -50,6 +52,8 @@ import { HistoryBackup } from './history-backup/HistoryBackup.js';
 import { VictoriaHistory } from './history-backup/victoriaHistory.js';
 import { historyBackupRoutes } from './routes/historyBackup.js';
 import { SIDECAR_OFF, type SidecarFlags } from './sidecarConfig.js';
+import { FlightRecorder } from './diagnostics/heartbeat/FlightRecorder.js';
+import { heartbeatRoutes } from './routes/heartbeat.js';
 
 /** Every API address starts with this */
 export const API_PREFIX = '/api';
@@ -91,6 +95,8 @@ export interface AppParts {
   historyBackup?: HistoryBackup;
   /** Aginte sidecar limits. Without them, update checks and notification sends stay on. */
   sidecar?: SidecarFlags;
+  /** The heartbeat of Chatter and of the computer, in data/flight. Without it, Chatter writes no heartbeat. */
+  heartbeat?: FlightRecorder;
 }
 
 /**
@@ -119,7 +125,7 @@ export function createApp({
   sidecar = SIDECAR_OFF,
   ...diagnostics
 }: AppParts) {
-  const loginGuard = { auth, limiter: new LoginLimiter(), loginLog, proxySettings };
+  const loginGuard = { auth, limiter: new LoginLimiter(Date.now, username => usernameForLog(auth, username)), loginLog, proxySettings };
   const api = new Hono()
     // The update helper reads the version here, with no login, to see that the new version runs
     .get('/health', c => c.json({ status: 'ok', uptime: process.uptime(), version, instance: INSTANCE_ID }))
@@ -127,10 +133,12 @@ export function createApp({
     .route('/', sessionRoutes(loginGuard))
     // Every route below needs a login
     .use(requireLogin(loginGuard))
+    // Each request below that can change something goes in the audit log, with its user and its final status
+    .use(auditLog(proxySettings))
     .get('/status', c => c.json(poller.getStatus()))
     .route('/', machineRoutes(poller))
     .route('/', discoveryRoutes(poller))
-    .route('/', machineFileRoutes(poller))
+    .route('/', machineFileRoutes(poller, proxySettings))
     .route('/', uploadHistoryRoutes())
     .route('/', historyRoutes(poller, history, statePeriods))
     .route('/', reportRoutes(poller, history, statePeriods))
@@ -176,14 +184,17 @@ function diagnosticRoutes(
     connections = new ConnectionLog(),
     system = {},
     historyHealthUrls = sidecar.disableHistory ? {} : DEFAULT_HISTORY_HEALTH_URLS,
-  }: Pick<AppParts, 'serverLog' | 'connections' | 'system' | 'historyHealthUrls'>,
+    heartbeat = FlightRecorder.off(),
+  }: Pick<AppParts, 'serverLog' | 'connections' | 'system' | 'historyHealthUrls' | 'heartbeat'>,
 ) {
   return new Hono()
     .route('/', machineHealthRoutes(poller, connections))
     .route('/', logRoutes(serverLog))
+    .route('/', heartbeatRoutes(heartbeat))
     .route('/', systemRoutes(updates, { ...system, version }))
     .route('/', supportBundleRoutes({
       version, serverLog, connections, updates, historyHealthUrls,
+      heartbeatFiles: () => heartbeat.filePaths,
       // Read at the time of the bundle, from DATABASE_PATH
       dataFolder: () => dataFolder(),
       machines: () => poller.getMachines(),

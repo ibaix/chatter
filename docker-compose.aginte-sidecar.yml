@@ -1,9 +1,11 @@
 # Aginte headless sidecar profile for Toolpath Chatter.
-# Binds strictly to 127.0.0.1:3001 (never 0.0.0.0) and disables the Chatter web UI,
-# VictoriaMetrics, vmalert, and outbound GitHub update checks so Aginte remains
-# the sole main application, persistence owner, and user-facing frontend.
+# This file is its own Compose project. It does not merge with docker-compose.yml.
+# It publishes only 127.0.0.1:3001. It does not publish port 80.
+# It disables the Chatter web UI, VictoriaMetrics, vmalert, and outbound GitHub
+# update checks so Aginte remains the program that calls Chatter, keeps the data,
+# and shows the pages.
 #
-# Build & run:
+# Build and run:
 #   docker compose -f docker-compose.aginte-sidecar.yml up -d --build
 
 x-logging: &logging
@@ -32,6 +34,13 @@ services:
       - aginte-chatter-data:/app/data
     restart: unless-stopped
     logging: *logging
+    # The same container limits as chatterbox in docker-compose.yml. This file does not
+    # inherit them, because it is not merged with that file.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
 
 volumes:
   aginte-chatter-data:
