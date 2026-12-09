@@ -7,7 +7,6 @@ export type {
   MachineData,
   MachinePath,
   MachineSpindle,
-  MachineType,
   Machine,
   MachineUpdate,
   FileTree,
@@ -27,8 +26,8 @@ export {
   DEFAULT_OPCUA_PORT,
   FILE_LIST_CUT_SHORT_HEADER,
   OPCUA_SECURITY_MODES,
+  opcuaSecurityWarning,
   MACHINE_EVENTS,
   isValidIPv4,
-  MIN_PASSWORD_LENGTH,
   SUPPORTED_MACHINE_TYPES,
 } from '@local-chatter/shared';

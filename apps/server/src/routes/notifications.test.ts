@@ -355,7 +355,7 @@ describe('notification routes', () => {
     });
 
     it.each([
-      [{ linkBaseUrl: 'chatter.local', timeZone: null }, /must start with http/],
+      [{ linkBaseUrl: 'chatter.local', timeZone: null }, /must start with http:\/\/ or https:\/\/, for example http:\/\/chatter\.local$/],
       [{ linkBaseUrl: null, timeZone: 'Mars/Olympus' }, /does not know this time zone/],
       [{ linkBaseUrl: 'http://admin:pw@chatter.local', timeZone: null }, /must not have a user name or password/],
     ])('refuses %o', async (body, error) => {

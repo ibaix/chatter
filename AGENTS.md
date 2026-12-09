@@ -19,7 +19,7 @@ npm test
 - `npm test` also runs `test:tools`, the tests of `tools/fake-machines`, `tools/fake-notify`, `tools/quality`, `tools/guardrails` and `tools/loc`. These folders are not workspaces, so the workspace commands skip them.
 - To find code with no test, run `npm run coverage`, then `npm run coverage:changed`. Coverage is a signal, not a gate.
 - The CI fails when a pull request adds copied code. Run `npm run dup:new` to see the copies. `npm run dead` lists unused code, as a signal only.
-- `npm run loc` prints the lines of code, tests, and docs and comments that the commits of the branch add and remove (add `-- --base <ref>` for a stack). The skill `/chatter-pr-description` ([.agents/skills/chatter-pr-description/SKILL.md](.agents/skills/chatter-pr-description/SKILL.md)) puts this table in the pull request description. It is a signal, not a gate.
+- `npm run loc` prints the lines of code, tests, and docs and comments that the commits of the branch add and remove (add `-- --base <ref>` for a stack). The skill `/chatter-pr-description` ([.agents/skills/chatter-pr-description/SKILL.md](.agents/skills/chatter-pr-description/SKILL.md)) puts this table at the top of the pull request description. It is a signal, not a gate.
 - `docs/` is its own npm package. Run `npm --prefix docs ci` once, then `npm run docs:build`. The build fails on a dead link.
 
 ## How we work
@@ -31,6 +31,7 @@ npm test
 - Do not add AI attribution. A commit message has no `Co-Authored-By` line, and a pull request has no "Generated with" line. `.claude/settings.json` turns off these lines in Claude Code.
 - Write docs and screen text in ASD-STE100 Simplified Technical English: short sentences, active voice, one idea in each sentence.
 - Server logging: use `createLogger('component')` from `apps/server/src/logging/logger.ts`. In tests, read the log with `captureLog()` from `logging/testSupport.ts`.
+- Before you propose to hide or lock something for security, read [What we protect](docs/security.md#what-we-protect). Protect credentials, actions, program content and the audit trail. Do not hide from a logged-in user what each computer on the network can find.
 - Web colors: text uses `text-primary-text`, so it is easy to read in light mode. Fills and borders use `primary`.
 
 ## Guardrails
@@ -42,6 +43,7 @@ npm test
 - **Doc links in released apps:** older app versions link to `guide/update#back-up` and `guide/manage`. Keep these pages and anchors.
 - **History restore:** keep `-dedup.minScrapeInterval=1ms` for VictoriaMetrics in `docker-compose.yml`. Without it, a second restore of a machine history doubles its samples.
 - **Closed ports:** VictoriaMetrics, vmalert and the alert port 3002 have no login. Keep them unpublished in `docker-compose.yml`. Keep VictoriaMetrics and vmalert only on the internal network `history`, with `internal: true`.
+- **Container rights:** each service in `docker-compose.yml` keeps `cap_drop: [ALL]`, `no-new-privileges:true` and a `pids_limit`. Do not add `cap_add` or `privileged` (see [docs/security.md](docs/security.md#container-rights)).
 
 The tests in `tools/guardrails` check some of these rules. If one fails, fix the change, not the test.
 

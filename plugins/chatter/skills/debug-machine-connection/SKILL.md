@@ -12,7 +12,7 @@ Find the **cause**, then tell the user the fix. The user makes each change on th
 Chatter has an HTTP API that takes HTTP Basic logins (docs: https://toolpath.github.io/chatter/api/). Ask the user to set these in the terminal, so the password does not go in the chat:
 
 ```bash
-export CHATTER_URL=http://<chatter address>:3001
+export CHATTER_URL=http://<chatter address>
 export CHATTER_USERNAME=<a Viewer account>
 read -rs CHATTER_PASSWORD && export CHATTER_PASSWORD
 ```

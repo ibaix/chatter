@@ -65,6 +65,21 @@ describe('readBootstrapOptions', () => {
       CHATTER_VIEWER_PASSWORD: VIEWER_PASSWORD,
     })).toThrow(/CHATTER_ADMIN_PASSWORD/);
   });
+
+  it('stops when a password is the username or a common password', () => {
+    expect(() => readBootstrapOptions({
+      CHATTER_ADMIN_USERNAME: 'shop-admin',
+      CHATTER_ADMIN_PASSWORD: 'shop-admin',
+      CHATTER_VIEWER_USERNAME: 'aginte',
+      CHATTER_VIEWER_PASSWORD: VIEWER_PASSWORD,
+    })).toThrow(/CHATTER_ADMIN_PASSWORD: The password cannot be the username/);
+    expect(() => readBootstrapOptions({
+      CHATTER_ADMIN_USERNAME: 'admin',
+      CHATTER_ADMIN_PASSWORD: ADMIN_PASSWORD,
+      CHATTER_VIEWER_USERNAME: 'aginte',
+      CHATTER_VIEWER_PASSWORD: 'password',
+    })).toThrow(/CHATTER_VIEWER_PASSWORD: The password is too common/);
+  });
 });
 
 describe('bootstrapViewer', () => {
@@ -165,6 +180,14 @@ describe('bootstrapViewer', () => {
     const seen = new FetchLog();
     await expect(bootstrapViewer({ ...OPTIONS, url: 'http://192.168.1.20:3001' }, seen.fetch({}))).rejects.toThrow(/loopback/);
     expect(seen.calls).toEqual([]);
+  });
+
+  it('includes the reason when setup refuses the password', async () => {
+    const seen = new FetchLog();
+    await expect(bootstrapViewer(OPTIONS, seen.fetch({
+      'GET /api/auth/status': { body: { setupNeeded: true } },
+      'POST /api/auth/setup': { status: 400, body: { error: 'The password is too common. Use a different password' } },
+    }))).rejects.toThrow('POST /api/auth/setup failed with status 400. The password is too common. Use a different password');
   });
 });
 

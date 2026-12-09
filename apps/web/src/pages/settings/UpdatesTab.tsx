@@ -95,7 +95,7 @@ function ManualUpdatePanel() {
         </li>
         <li>
           Did you change <Command text="docker-compose.yml" /> or <Command text="vmalert/rules.yml" />? Keep a copy of
-          them.
+          them. Do you have a <Command text=".env" /> file? Keep it in the <Command text="chatter" /> folder.
         </li>
         <li>
           Download the Docker package of the new version from the GitHub release.
@@ -116,6 +116,9 @@ function ManualUpdatePanel() {
           In the <Command text="chatter" /> folder, run these 2 commands, one after the other:
           <CommandLine command="docker load -i images.tar" />
           <CommandLine command="docker compose up -d" />
+          <p className="m-0 mt-2 text-primary-text">
+            Chatter does not start? See <DocsLink page="guide/update#port-80-is-in-use">Port 80 is in use</DocsLink>.
+          </p>
         </li>
       </ol>
       <div className="border-t border-zinc-800 py-4 px-5 text-sm text-zinc-400">

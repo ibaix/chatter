@@ -93,7 +93,7 @@ CHATTER_VERSION=1.4.0 tools/pi-image/build.sh
 
 A release build (with `CHATTER_IMAGE_URL` or `CHATTER_USE_RELEASE_IMAGE`) stops without `CHATTER_VERSION`. A local build without it makes a card of version `0.0.0`. That is older than every release, so the card can install any signed update file. The build stops if `CHATTER_VERSION` is not a release version such as `1.4.0`.
 
-The update helper accepts only an update file signed with a key that it knows. Put the public key (`<keyId>.pub`, never the private key) in `in-pi/update-keys/`. `customize.sh` copies each `.pub` file to `/etc/chatter/update-keys/` on the card. Without a public key, the build shows a warning and the card refuses every update file.
+The update helper accepts only an update file signed with a key that it knows. Put the public key (`<keyId>.pub`, never the private key) in `in-pi/update-keys/`. `customize.sh` copies each `.pub` file to `/etc/chatter/update-keys/` on the card. Without a public key, the build shows a warning and the card refuses every update file. An update file never changes these keys. If the private key leaks, see [If the update key leaks](./update-key-leak.md).
 
 ### FANUC files
 
@@ -124,6 +124,18 @@ A card image with this helper adds these. An update of Chatter does not bring th
 | `update/helper.log` | Each line that the helper writes to the journal, with the UTC time and the command, for example `2026-11-21T10:00:00Z [request] Step: copying.` At 256 KB it becomes `helper.log.1`, so the log takes at most 512 KB. |
 
 The tests are in `test/update-chatter-diagnostics.test.sh`.
+
+## The health of the Pi
+
+A card image with these files also keeps the journal on the card, and records the health of the Pi. An update file does not bring them to an older card, because an update file never changes the files outside Docker. For what the user sees, see [The health of the Pi](../guide/diagnostics.md#pi-health).
+
+| What | How |
+| --- | --- |
+| `/etc/systemd/journald.conf.d/chatter.conf` | `Storage=persistent`, `SystemMaxUse=20M`, `SyncIntervalSec=5s`. The kernel messages of a start survive a power cut. |
+| `chatter-pi-health.service` | Runs `pi-health.sh record`: one line each 30 seconds to the journal (stdout). The persistent journal keeps it, so the script writes no file of its own. `OOMScoreAdjust=-900`, so the kernel stops it last. |
+| `chatter-boot-log.service` | At each start, runs `pi-health.sh previous-boot`. It writes the last 3000 lines (at most 1 MB) of the journal of the last start to `update/previous-boot.log` (mode 644), with the kernel, systemd, the Chatter, Docker and network units, and each line of the level warning or higher. The old file becomes `previous-boot.log.1`. Chatter puts both in the support bundle. |
+
+The recorder reads only `/proc`, `/sys`, `vcgencmd`, `ip` and the journal. It never reads the inbox and never runs a file of Chatter. The journal is the only copy of the health lines, so they are next to the kernel messages, in time order. The tests are in `test/pi-health.test.sh`.
 
 ## The steps of the update helper
 
@@ -176,7 +188,8 @@ All paths are in `tools/pi-image/`.
 - `in-pi/update-chatter.sh`: the update helper. It checks and installs signed update files, and rolls back when an install fails
 - `in-pi/chatter-update.path`, `in-pi/chatter-update.service`: start the update helper when Chatter writes a request
 - `in-pi/chatter-facts.timer`, `in-pi/chatter-facts.service`: write `network.json` again each 10 minutes
-- `in-pi/docker-compose.override.yml`: gives the Chatter container the update folder (card only)
+- `in-pi/docker-compose.override.yml`: gives the Chatter container the update folder (card only). It publishes no port: `docker-compose.yml` publishes ports 80 and 3001. An update does not change this file.
+- `in-pi/pi-health.sh`, `in-pi/chatter-pi-health.service`, `in-pi/chatter-boot-log.service`, `in-pi/journald-chatter.conf`: the health recorder and the persistent journal (see [The health of the Pi](#the-health-of-the-pi))
 - `in-pi/update-keys/`: the public keys for update files (`<keyId>.pub`). `chatter-2026.pub` is the release key.
 - `test/load-images.test.sh`: tests for `in-pi/load-images.sh`. Run it with `tools/pi-image/test/load-images.test.sh`.
 - `test/imager-list.test.sh`: tests for `imager-list.sh` (needs python3). Run it with `tools/pi-image/test/imager-list.test.sh`.
@@ -184,5 +197,6 @@ All paths are in `tools/pi-image/`.
 - `test/update-file-round-trip.test.sh`: makes an update file with the real `tools/release/make-update-file.sh`, and checks that the real `in-pi/update-chatter.sh check` says ready, and refuses the file when one byte of an image changes. It runs in the Debian 13 container, with a fake Docker and a throwaway key.
 - The CI runs the three helper tests and the round trip in the workflow `.github/workflows/pi-image-tests.yml`, when a pull request changes the helper, its tests, the release script, or `packages/shared/src/updates.ts`.
 - `test/customize-update.test.sh`: tests for the update folders, owners, and keys that `customize.sh` puts on the card. It also runs in the Debian 13 container.
+- `test/pi-health.test.sh`: tests for `in-pi/pi-health.sh`, with a fake `/` of a Pi and a fake `journalctl`. It also runs in the Debian 13 container.
 - `test/build-version.test.sh`: tests for `CHATTER_VERSION`, `CHATTER_USE_RELEASE_IMAGE`, and the key warning in `build.sh`.
 - `test/update-mounts.test.sh`: tests that the Chatter container can write only into the inbox (needs Docker).

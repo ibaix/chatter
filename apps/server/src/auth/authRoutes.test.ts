@@ -15,9 +15,10 @@ import { LoginLog } from './loginLog.js';
 import { ProxySettings } from './proxySettings.js';
 import { SEEN_INTERVAL_MS, SESSION_IDLE_MS, SESSION_LIFETIME_SECONDS } from './sessionStore.js';
 import { authParts } from './testSupport.js';
+import { LOCAL_SETUP_ONLY } from './localHost.js';
 import { resetAdmins } from './adminReset.js';
 import { hashPassword } from './passwords.js';
-import { captureLog, type CapturedLog } from '../logging/testSupport.js';
+import { captureAudit, captureLog, type CapturedAudit, type CapturedLog } from '../logging/testSupport.js';
 
 /** A database that has no machines */
 const emptyDb = {
@@ -144,10 +145,93 @@ describe('auth routes', () => {
     expect(users.findByName('intruder')).toBeNull();
   });
 
+  it('refuses the setup at a name in DNS, because a page from the internet can use DNS rebinding', async () => {
+    const log = captureLog();
+    try {
+      const res = await post('/api/auth/setup', ADMIN, { Host: 'evil.example:3001' });
+
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: LOCAL_SETUP_ONLY });
+      expect(res.headers.get('Set-Cookie')).toBeNull();
+      // Only the audit log tells a refused setup, so a flood of requests cannot fill the server log
+      expect(log.text()).toBe('');
+    } finally {
+      log.restore();
+    }
+    expect(await (await app.request('/api/auth/status')).json()).toMatchObject({ setupNeeded: true });
+  });
+
+  it('refuses the setup at a name in DNS also when the URL has the name and no Host header', async () => {
+    const res = await post('http://chatter.shop.example.com/api/auth/setup', ADMIN);
+    expect(res.status).toBe(403);
+  });
+
+  it('refuses the setup at a name in DNS before it reads the body', async () => {
+    const short = await post('/api/auth/setup', { username: 'admin', password: 'short' }, { Host: 'evil.example' });
+    expect(short.status).toBe(403);
+    expect(await short.json()).toEqual({ error: LOCAL_SETUP_ONLY });
+
+    const notJson = await app.request('/api/auth/setup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Host: 'evil.example' }, body: 'not json',
+    });
+    expect(notJson.status).toBe(403);
+  });
+
+  it('gives the closed-setup reply at a name in DNS after the setup, as at a local address', async () => {
+    await setUp();
+    const res = await post('/api/auth/setup', { username: 'attacker', password: 'attacker-password' }, { Host: 'evil.example' });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'The setup is closed. Ask an Admin for an account.' });
+  });
+
+  it.each(['192.168.1.20:3001', '[::1]:3001', 'localhost:5173', 'chatter.local', 'CHATTER.LOCAL.', 'chatter'])(
+    'accepts the setup at the local address %s',
+    async host => {
+      const res = await post('/api/auth/setup', ADMIN, { Host: host });
+      expect(res.status).toBe(200);
+    },
+  );
+
+  it('does not use the Host check for a login', async () => {
+    await setUp();
+    expect((await post('/api/auth/login', ADMIN, { Host: 'chatter.shop.example.com' })).status).toBe(200);
+  });
+
   it('refuses a short password', async () => {
     const res = await post('/api/auth/setup', { username: 'admin', password: 'short' });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: 'The password must have at least 8 characters' });
+  });
+
+  it('refuses a setup with the username as the password, in any case', async () => {
+    const res = await post('/api/auth/setup', { username: 'machinist', password: 'MACHINIST' });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'The password cannot be the username' });
+    expect(await (await app.request('/api/auth/status')).json()).toMatchObject({ setupNeeded: true });
+  });
+
+  it('refuses a setup with a common password', async () => {
+    const res = await post('/api/auth/setup', { username: 'admin', password: 'password1' });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'The password is too common. Use a different password' });
+  });
+
+  it('refuses a setup password that is too short without the spaces at the two ends', async () => {
+    for (const password of [' 1234567 ', ' '.repeat(8)]) {
+      const res = await post('/api/auth/setup', { username: 'admin', password });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'The password must have at least 8 characters' });
+    }
+  });
+
+  it('compares the setup password with the username without its spaces at the two ends', async () => {
+    const sameAsName = await post('/api/auth/setup', { username: '  machinist  ', password: 'Machinist' });
+    expect(sameAsName.status).toBe(400);
+    expect(await sameAsName.json()).toEqual({ error: 'The password cannot be the username' });
+
+    const res = await post('/api/auth/setup', { username: '  machinist  ', password: 'machinist1' });
+    expect(res.status).toBe(200);
+    expect((await post('/api/auth/login', { username: 'machinist', password: 'machinist1' })).status).toBe(200);
   });
 
   it('refuses a setup without a username', async () => {
@@ -244,6 +328,47 @@ describe('auth routes', () => {
     const newCookie = sessionCookie(res);
     expect((await app.request('/api/machines', { headers: { Cookie: oldCookie } })).status).toBe(401);
     expect((await app.request('/api/machines', { headers: { Cookie: newCookie } })).status).toBe(200);
+  });
+
+  it('refuses a new password that is the username or a common password, and keeps the old password', async () => {
+    const machinist = { username: 'machinist', password: 'first-password' };
+    const cookie = sessionCookie(await post('/api/auth/setup', machinist));
+    for (const [newPassword, error] of [
+      [' Machinist ', 'The password cannot be the username'],
+      ['12345678', 'The password is too common. Use a different password'],
+    ]) {
+      const res = await post('/api/auth/password', { currentPassword: machinist.password, newPassword }, { Cookie: cookie });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error });
+    }
+    expect((await post('/api/auth/login', machinist)).status).toBe(200);
+  });
+
+  it('does not count a new password that the rule refuses as a wrong password', async () => {
+    const cookie = await setUp();
+    // More tries than the 10 wrong passwords that start a wait. The rule refuses each before the current password is checked.
+    for (let i = 0; i < 11; i++) {
+      const currentPassword = i % 2 === 0 ? 'wrong-password' : ADMIN.password;
+      const res = await post('/api/auth/password', { currentPassword, newPassword: ' PassWord1 ' }, { Cookie: cookie });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'The password is too common. Use a different password' });
+    }
+    expect(loggedResults()).toEqual([]);
+    expect((await post('/api/auth/login', ADMIN)).status).toBe(200);
+    expect(loggedResults()).toEqual(['admin: logged-in']);
+  });
+
+  it('lets a user log in with an old password that the new rule refuses', async () => {
+    // A user of an older version can have a common password. The rule is only for a new password.
+    const { auth, accounts } = authParts();
+    await accounts.add({ username: 'pat', password: 'password1', role: 'admin' });
+    const oldApp = createApp({ poller: new HardwarePoller(emptyDb), auth, accounts, history: noHistory(), loginLog });
+    const res = await oldApp.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'pat', password: 'password1' }),
+    });
+    expect(res.status).toBe(200);
   });
 
   it('needs a login to change the password', async () => {
@@ -356,7 +481,7 @@ describe('auth routes', () => {
     await post('/api/auth/password', { currentPassword: ADMIN.password, newPassword: 'second-password' }, { Cookie: cookie });
 
     expect(loggedResults()).toEqual([
-      'sam: no-such-user',
+      's… (3 characters): no-such-user',
       'admin: wrong-password',
       'admin: logged-in',
       'admin: password-changed',
@@ -429,10 +554,12 @@ describe('auth routes behind a reverse proxy', () => {
   });
 
   /** A request that the proxy sends on for a user */
-  function postFor(user: string, path: string, body: object, protocol = 'http') {
+  function postFor(user: string, path: string, body: object, protocol = 'http', cookie?: string, headers: Record<string, string> = {}) {
     return app.request(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': user, 'X-Forwarded-Proto': protocol },
+      headers: {
+        'Content-Type': 'application/json', 'X-Forwarded-For': user, 'X-Forwarded-Proto': protocol, ...(cookie ? { Cookie: cookie } : {}), ...headers,
+      },
       body: JSON.stringify(body),
     }, fromProxy);
   }
@@ -522,7 +649,7 @@ describe('auth routes behind a reverse proxy', () => {
         expect.stringMatching(/username=admin.*address=192\.168\.1\.66/),
       ]);
       expect(linesWith('warn', 'result=no-such-user')).toEqual([
-        expect.stringMatching(/username=sam.*address=192\.168\.1\.66/),
+        expect.stringMatching(/username="s… \(3 characters\)".*address=192\.168\.1\.66/),
       ]);
       expect(log.text()).not.toContain('secret-wrong');
     });
@@ -536,10 +663,9 @@ describe('auth routes behind a reverse proxy', () => {
       await wrongAdminPassword('192.168.1.66');
 
       expect(linesWith('warn', 'address=192.168.1.66 result=no-such-user')).toHaveLength(MAX_LOGGED_UNKNOWN_USERS);
-      expect(log.text()).not.toContain(`username=random-${MAX_LOGGED_UNKNOWN_USERS}`);
       expect(linesWith('warn', 'not logged')).toEqual([expect.stringMatching(/address=192\.168\.1\.66/)]);
-      // Other computers and known usernames still get a line
-      expect(linesWith('warn', 'username=other-computer')).toHaveLength(1);
+      // Other computers still get a line, and a wrong password for a user that exists too
+      expect(linesWith('warn', 'address=192.168.1.67 result=no-such-user')).toHaveLength(1);
       expect(linesWith('warn', 'result=wrong-password')).toEqual([expect.stringMatching(/username=admin.*address=192\.168\.1\.66/)]);
     });
 
@@ -599,6 +725,185 @@ describe('auth routes behind a reverse proxy', () => {
       expect(linesWith('info', 'result=logged-in')).toEqual([
         expect.stringMatching(/username=bob.*address=192\.168\.1\.40/),
       ]);
+    });
+  });
+
+  describe('audit log of login tries', () => {
+    let audit: CapturedAudit | undefined;
+    afterEach(() => {
+      audit?.restore();
+      audit = undefined;
+    });
+
+    const auditLines = (text: string) => audit!.lines.filter(line => line.includes(text));
+
+    it('writes each password try, with the username, the address and the result, but not the password', async () => {
+      audit = captureAudit();
+      await postFor('192.168.1.30', '/api/auth/login', BOB);
+      await postFor('192.168.1.66', '/api/auth/login', { ...ADMIN, password: 'secret-wrong-1' });
+
+      expect(auditLines('Password try')).toEqual([
+        expect.stringMatching(/username=bob address=192\.168\.1\.30 result=logged-in$/),
+        expect.stringMatching(/username=admin address=192\.168\.1\.66 result=wrong-password$/),
+      ]);
+      expect(audit.lines.join('\n')).not.toContain('secret-wrong-1');
+      expect(audit.lines.join('\n')).not.toContain(BOB.password);
+    });
+
+    it('writes only the first tries with unknown usernames from one address, then one line that it only counts the next tries', async () => {
+      audit = captureAudit();
+      for (let i = 0; i < MAX_LOGGED_UNKNOWN_USERS + 5; i++) {
+        await postFor('192.168.1.66', '/api/auth/login', { username: `random-${i}`, password: 'wrong-password' });
+      }
+      await postFor('192.168.1.67', '/api/auth/login', { username: 'other-computer', password: 'wrong-password' });
+      await wrongAdminPassword('192.168.1.66');
+
+      expect(auditLines('address=192.168.1.66 result=no-such-user')).toHaveLength(MAX_LOGGED_UNKNOWN_USERS);
+      expect(auditLines('not logged one by one')).toEqual([expect.stringMatching(/address=192\.168\.1\.66 minutes=15$/)]);
+      // Other computers still get a line, and a wrong password for a user that exists too
+      expect(auditLines('address=192.168.1.67 result=no-such-user')).toHaveLength(1);
+      expect(auditLines('result=wrong-password')).toEqual([expect.stringMatching(/username=admin address=192\.168\.1\.66/)]);
+    });
+
+    it('writes a long unknown username as 2 characters and the length, so a try with a long name cannot fill the log', async () => {
+      audit = captureAudit();
+      const log = captureLog();
+      try {
+        const res = await app.request('/api/status', {
+          headers: { ...basic(`${'a'.repeat(64)}${'b'.repeat(300)}`, 'x').headers, 'X-Forwarded-For': '192.168.1.66' },
+        }, fromProxy);
+        expect(res.status).toBe(401);
+        expect(log.text()).toMatch(/ username="aa… \(364 characters\)" address=192\.168\.1\.66/);
+      } finally {
+        log.restore();
+      }
+
+      expect(auditLines('Password try')).toEqual([
+        expect.stringMatching(/ username="aa… \(364 characters\)" address=192\.168\.1\.66 result=no-such-user$/),
+      ]);
+    });
+
+    describe('when the time of a flood of unknown usernames ends', () => {
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('writes one line with the count of the tries that had no line, so each try is counted', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        // A new app, so its login limiter reads the fake time
+        const { auth, accounts } = authParts();
+        app = createApp({ poller: new HardwarePoller(emptyDb), auth, accounts, history: noHistory(), proxySettings: ProxySettings.inMemory(PROXY) });
+        audit = captureAudit();
+        for (let i = 0; i < MAX_LOGGED_UNKNOWN_USERS + 7; i++) {
+          await postFor('192.168.1.66', '/api/auth/login', { username: `random-${i}`, password: 'wrong-password' });
+        }
+        expect(auditLines('had no line')).toEqual([]);
+
+        vi.advanceTimersByTime(15 * 60 * 1000 + 1);
+        // The next password try from any address writes the count
+        await postFor('192.168.1.20', '/api/auth/login', { username: 'nobody', password: 'wrong-password' });
+
+        expect(auditLines('had no line')).toEqual([expect.stringMatching(/address=192\.168\.1\.66 count=7$/)]);
+      });
+    });
+
+    it('keeps a Basic username with a new line and control characters in one escaped line', async () => {
+      audit = captureAudit();
+      // Basic ends the username at the first colon, so the false line has no time
+      const username = '\r\nINFO  [audit] Change user=admin\u001b[2J';
+
+      const res = await app.request('/api/status', { headers: { ...basic(username, 'x').headers, 'X-Forwarded-For': '192.168.1.66' } }, fromProxy);
+
+      expect(res.status).toBe(401);
+      expect(audit.lines).toEqual([expect.stringContaining('Password try username="\\r\\n… (37 characters)" address=192.168.1.66 result=no-such-user')]);
+      expect(audit.lines[0]).not.toMatch(/\p{Cc}/u);
+    });
+
+    it('writes a log-out of the other browsers and a logout, with the user and the address', async () => {
+      const login = await postFor('192.168.1.30', '/api/auth/login', BOB);
+      const cookie = (login.headers.get('Set-Cookie') ?? '').split(';')[0];
+      audit = captureAudit();
+
+      expect((await postFor('192.168.1.30', '/api/auth/sessions/log-out-others', {}, 'http', cookie)).status).toBe(200);
+      expect((await postFor('192.168.1.30', '/api/auth/logout', {}, 'http', cookie)).status).toBe(200);
+      // A logout with no login changes nothing
+      expect((await postFor('192.168.1.30', '/api/auth/logout', {})).status).toBe(200);
+
+      expect(audit.lines).toEqual([
+        expect.stringMatching(/\[audit\] Logged out the other browsers user=bob address=192\.168\.1\.30$/),
+        expect.stringMatching(/\[audit\] Logged out user=bob address=192\.168\.1\.30$/),
+      ]);
+    });
+
+    it('writes the first try of a locked computer', async () => {
+      for (let i = 0; i < 10; i++) await wrongAdminPassword('192.168.1.66');
+      audit = captureAudit();
+      await postFor('192.168.1.66', '/api/auth/login', ADMIN);
+
+      expect(auditLines('Password try')).toEqual([expect.stringMatching(/username=admin address=192\.168\.1\.66 result=locked$/)]);
+    });
+
+    it('writes a password change of a logged-in user, but not the passwords', async () => {
+      const login = await postFor('192.168.1.30', '/api/auth/login', BOB);
+      const cookie = (login.headers.get('Set-Cookie') ?? '').split(';')[0];
+      audit = captureAudit();
+
+      const res = await app.request('/api/auth/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '192.168.1.30', Cookie: cookie },
+        body: JSON.stringify({ currentPassword: BOB.password, newPassword: 'bob-new-password' }),
+      }, fromProxy);
+
+      expect(res.status).toBe(200);
+      expect(auditLines('Password try')).toEqual([expect.stringMatching(/username=bob address=192\.168\.1\.30 result=password-changed$/)]);
+      expect(audit.lines.join('\n')).not.toContain('bob-new-password');
+      expect(audit.lines.join('\n')).not.toContain(BOB.password);
+    });
+
+    it('writes the first-run setup that made the Admin, and each setup that Chatter refuses after it', async () => {
+      const { auth, accounts } = authParts();
+      app = createApp({ poller: new HardwarePoller(emptyDb), auth, accounts, history: noHistory(), proxySettings: ProxySettings.inMemory(PROXY) });
+      audit = captureAudit();
+
+      expect((await postFor('192.168.1.20', '/api/auth/setup', ADMIN)).status).toBe(200);
+      expect((await postFor('192.168.1.99', '/api/auth/setup', { username: 'attacker', password: 'attacker-password' })).status).toBe(409);
+
+      expect(auditLines('setup')).toEqual([
+        expect.stringMatching(/First-run setup made a new Admin username=admin address=192\.168\.1\.20$/),
+        expect.stringMatching(/First-run setup refused address=192\.168\.1\.99$/),
+      ]);
+      expect(audit.lines.join('\n')).not.toContain(ADMIN.password);
+      expect(audit.lines.join('\n')).not.toContain('attacker');
+    });
+
+    it('writes each setup at a host that is not local, and X-Forwarded-Host does not change the host', async () => {
+      const { auth, accounts } = authParts();
+      app = createApp({ poller: new HardwarePoller(emptyDb), auth, accounts, history: noHistory(), proxySettings: ProxySettings.inMemory(PROXY) });
+      audit = captureAudit();
+
+      const res = await postFor('192.168.1.99', '/api/auth/setup', ADMIN, 'http', undefined, {
+        Host: 'evil.example:3001', 'X-Forwarded-Host': 'localhost',
+      });
+
+      expect(res.status).toBe(403);
+      expect(auditLines('setup')).toEqual([
+        expect.stringMatching(/First-run setup refused at a host that is not local address=192\.168\.1\.99 host=evil\.example:3001$/),
+      ]);
+      expect(audit.lines.join('\n')).not.toContain(ADMIN.password);
+      expect(await (await app.request('/api/auth/status')).json()).toMatchObject({ setupNeeded: true });
+    });
+
+    it('cuts a long host in the audit line', async () => {
+      const { auth, accounts } = authParts();
+      app = createApp({ poller: new HardwarePoller(emptyDb), auth, accounts, history: noHistory(), proxySettings: ProxySettings.inMemory(PROXY) });
+      audit = captureAudit();
+      const longHost = `${'a'.repeat(300)}.example`;
+
+      expect((await postFor('192.168.1.99', '/api/auth/setup', ADMIN, 'http', undefined, { Host: longHost })).status).toBe(403);
+
+      const [line] = auditLines('host=');
+      expect(line).toMatch(/host=a+…$/);
+      expect(line).not.toContain(longHost);
     });
   });
 
@@ -820,5 +1125,124 @@ describe('isStillLoggedIn', () => {
 
     expect(result).toBe(true);
     expect(log.text('error')).toContain('database is locked');
+  });
+});
+
+describe('an unknown username, which can be a password that a person typed in the wrong field', () => {
+  const PROXY = '127.0.0.1';
+  const fromProxy = { incoming: { socket: { remoteAddress: PROXY } } };
+  const TYPED_PASSWORD = 'My-Secret-Pa55';
+  let app: ReturnType<typeof createApp>;
+  let loginLog: LoginLog;
+  let log: CapturedLog | undefined;
+  let audit: CapturedAudit | undefined;
+
+  beforeEach(async () => {
+    const { auth, accounts } = authParts();
+    loginLog = LoginLog.inMemory();
+    app = createApp({ poller: new HardwarePoller(emptyDb), auth, accounts, history: noHistory(), loginLog, proxySettings: ProxySettings.inMemory(PROXY) });
+    await logIn('192.168.1.20', '/api/auth/setup', ADMIN);
+  });
+
+  afterEach(() => {
+    log?.restore();
+    audit?.restore();
+    log = undefined;
+    audit = undefined;
+  });
+
+  function logIn(address: string, path: string, body: object) {
+    return app.request(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': address },
+      body: JSON.stringify(body),
+    }, fromProxy);
+  }
+
+  const tryTypedPassword = (address: string, username = TYPED_PASSWORD) =>
+    logIn(address, '/api/auth/login', { username, password: 'admin' });
+
+  /** The username and the result of each row in the login log, the newest first */
+  const loginLogRows = () => loginLog.recent().map(({ username, result }) => `${username}: ${result}`);
+
+  /** The text of each place that keeps a password try */
+  const everyLog = () => [log!.text(), audit!.lines.join('\n'), loginLogRows().join('\n')];
+
+  it('keeps only the first 2 characters and the length in the login log, the server log and the audit log', async () => {
+    log = captureLog();
+    audit = captureAudit();
+    await tryTypedPassword('192.168.1.66');
+
+    expect(loginLogRows()[0]).toBe('My… (14 characters): no-such-user');
+    expect(log.text()).toMatch(/Password try failed username="My… \(14 characters\)" address=192\.168\.1\.66 result=no-such-user/);
+    expect(audit.lines).toEqual([expect.stringMatching(/Password try username="My… \(14 characters\)" address=192\.168\.1\.66 result=no-such-user$/)]);
+    for (const text of everyLog()) expect(text).not.toContain('Secret');
+  });
+
+  it('keeps a known username in full, also when its password is wrong', async () => {
+    log = captureLog();
+    audit = captureAudit();
+    await logIn('192.168.1.66', '/api/auth/login', { ...ADMIN, password: 'wrong-password' });
+    await logIn('192.168.1.66', '/api/auth/login', ADMIN);
+
+    expect(loginLogRows().slice(0, 2)).toEqual(['admin: logged-in', 'admin: wrong-password']);
+    expect(log.text()).toMatch(/Password try failed username=admin address=192\.168\.1\.66 result=wrong-password/);
+    expect(audit.lines).toEqual([
+      expect.stringMatching(/username=admin address=192\.168\.1\.66 result=wrong-password$/),
+      expect.stringMatching(/username=admin address=192\.168\.1\.66 result=logged-in$/),
+    ]);
+  });
+
+  it('keeps a known username in full when it has other upper and lower case, or spaces around it', async () => {
+    log = captureLog();
+    audit = captureAudit();
+    await logIn('192.168.1.66', '/api/auth/login', { username: 'ADMIN', password: 'wrong-password' });
+    // The login form trims the username
+    await logIn('192.168.1.67', '/api/auth/login', { username: ' Admin ', password: 'wrong-password' });
+
+    for (const text of everyLog()) expect(text).not.toContain('characters)');
+    expect(loginLogRows().slice(0, 2)).toEqual(['Admin: wrong-password', 'ADMIN: wrong-password']);
+  });
+
+  it('masks a typed username that looks like a masked name, so its true length shows', async () => {
+    await tryTypedPassword('192.168.1.66', 'x… (3 characters)');
+    expect(loginLogRows()[0]).toBe('x…… (17 characters): no-such-user');
+  });
+
+  it('cuts a text with characters outside the BMP on whole characters', async () => {
+    audit = captureAudit();
+    await tryTypedPassword('192.168.1.66', '🔑🔑Secret');
+
+    expect(loginLogRows()[0]).toBe('🔑🔑… (8 characters): no-such-user');
+    expect(audit.lines).toEqual([expect.stringContaining('username="🔑🔑… (8 characters)"')]);
+  });
+
+  it('masks the first try of a locked computer, and the limit still counts the full text', async () => {
+    for (let i = 0; i < 10; i++) await tryTypedPassword('192.168.1.66');
+    log = captureLog();
+    audit = captureAudit();
+
+    const locked = await tryTypedPassword('192.168.1.66');
+    // The same 2 first characters and the same length, but a different username for the limit
+    const other = await tryTypedPassword('192.168.1.66', 'My-Other-Pa55!');
+
+    expect(locked.status).toBe(429);
+    expect(other.status).toBe(401);
+    expect(loginLogRows().slice(0, 2)).toEqual(['My… (14 characters): no-such-user', 'My… (14 characters): locked']);
+    expect(log.text()).toMatch(/username="My… \(14 characters\)" address=192\.168\.1\.66 result=locked/);
+    for (const text of everyLog()) expect(text).not.toContain('Secret');
+  });
+
+  it('masks the username in the warning when a lock on all addresses starts', async () => {
+    for (let computer = 0; computer < 3; computer++) {
+      for (let i = 0; i < 9; i++) await tryTypedPassword(`192.168.1.${70 + computer}`);
+    }
+    log = captureLog();
+    for (let i = 0; i < 3; i++) await tryTypedPassword('192.168.1.80');
+
+    expect(log.lines.filter(line => line.text.includes('User locked on all addresses')).map(line => line.text)).toEqual([
+      expect.stringMatching(/username="my… \(14 characters\)" address=192\.168\.1\.80 count=30$/),
+    ]);
+    expect(log.text().toLowerCase()).not.toContain('secret');
   });
 });

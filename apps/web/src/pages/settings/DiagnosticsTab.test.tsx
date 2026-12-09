@@ -16,6 +16,9 @@ vi.mock('../../api/diagnostics', () => ({
   fetchDebugState: vi.fn(),
   setDebug: vi.fn(),
   fetchHelperLog: vi.fn(),
+  fetchHeartbeat: vi.fn(() => new Promise(() => {})),
+  setHeartbeatDetailed: vi.fn(),
+  heartbeatDownloadUrl: () => '/api/heartbeat/download',
   logDownloadUrl: (filter: { level?: string; machine?: string }) => `/api/logs?${new URLSearchParams(filter as Record<string, string>)}`,
   logStreamUrl: (filter: { level?: string; machine?: string }) => `/api/logs/stream?${new URLSearchParams(filter as Record<string, string>)}`,
   supportBundleUrl: () => '/api/support-bundle',
@@ -198,7 +201,7 @@ describe('DiagnosticsTab', () => {
     await renderTab(facts());
 
     // The switch is off until the debug state loads, and a click on it then does nothing
-    const debugSwitch = await screen.findByRole('switch');
+    const debugSwitch = await screen.findByRole('switch', { name: /Debug level/ });
     await waitFor(() => expect(debugSwitch).not.toHaveAttribute('aria-disabled', 'true'));
     fireEvent.click(debugSwitch);
 

@@ -20,7 +20,7 @@ const LEVELS: { value: NonNullable<LogFilter['level']> | ''; label: string }[] =
   { value: 'error', label: 'Errors only' },
 ];
 
-const DOWNLOAD_LINK = 'inline-flex min-h-10 items-center rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 text-sm font-bold '
+export const DOWNLOAD_LINK = 'inline-flex min-h-10 items-center rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 text-sm font-bold '
   + 'text-zinc-50 no-underline hover:bg-zinc-800';
 
 /** The server log: download it, see it live, the support bundle, and the debug level */

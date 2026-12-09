@@ -2,7 +2,9 @@
 
 ## 1. Create the Admin login
 
-Open Chatter in a browser. On the first visit, Chatter asks for a username and a password. This first account is an **Admin**.
+Open Chatter in a browser. On the first visit, Chatter asks for a username and a password. This first account is an **Admin**. The password must have at least 8 characters. It cannot be the username or a common password.
+
+Open Chatter at a local address for this step: the IP address (for example `http://192.168.1.20`), `localhost`, a name that ends with `.local`, or a name with no dot (for example `chatter`). At a different name, Chatter refuses the setup (see [Security](../security.md)).
 
 ::: danger Warning:
 Do this at once. Until then, anyone who opens Chatter can make the Admin.
@@ -44,10 +46,15 @@ A Pi on the network cannot see which other program is connected to the machine. 
 
 ### The tool table of a Brother
 
-The tool table of a Brother is a large read, so Chatter does not read it in each poll. Chatter reads it:
+The tool table of a Brother is a large read, so Chatter does not read it in each poll. Chatter reads it only when you click **Sync** in the **Tool table** tab of the machine. Chatter never reads it by itself.
 
-- When the machine runs no program, and the last read is more than 10 minutes old. Chatter never reads it automatically while a program runs. If the control sends no run state, Chatter reads it only when the spindle is stopped.
-- When you click **Sync** in the **Tool table** tab of the machine. An Operator and an Admin have this button. A Viewer does not. This also works while a program runs. Chatter accepts one **Sync** in 30 seconds for each machine. This limit is for all users together, not for each user.
+- An Operator and an Admin have the **Sync** button. A Viewer does not.
+- **Sync** works only when the control reports that no program runs. Otherwise, the tab shows **Chatter reads the tools only when the control reports that no program runs.**
+- Chatter accepts one **Sync** in 30 seconds for each machine. This limit is for all users together, not for each user.
+
+Click **Sync** only when no program runs. Do not click **Sync** while the door is open during a program. On a Brother C00, a tool read at the time when an open door stopped the program kept the control from going into feed hold. Some Brother controls report that no program runs while an open door holds a program, so Chatter cannot always see that a program is held.
+
+Some older controls do not report their run state. Chatter does not read the tool table of such a control.
 
 The tab shows the time of the last read, for example **Synced 10:42 AM**, or **Not synced yet** before the first read. The format of the time follows the language settings of your browser. Until the next read, the tab shows the last values. If a read fails, the tab shows why.
 
@@ -64,7 +71,7 @@ Chatter uses FTP to show, send and download the program files on a machine. Do t
 
 Chatter never shows a saved password again. To keep it, leave the password box empty.
 
-When you change the IP address or the FTP port, type the FTP password again. Chatter does not send a saved password to a new address. If the password box is empty, Chatter saves nothing and shows an error. To use no password at the new address, click **Remove password**.
+When you change the IP address or the FTP port, type the FTP password again. Chatter does not send a saved password to a new address. Before you save, the text under the password box tells you to type it again. If the password box is empty, Chatter saves nothing and shows an error. To use no password at the new address, click **Remove password**.
 
 You can send at most 32 MB of program files at one time. A Raspberry Pi has little memory, and Chatter holds the files in memory while it sends them. To send more, send the files in smaller groups.
 
@@ -72,6 +79,17 @@ You can download a file of at most 64 MB. A download stops after 30 minutes.
 Some old machines do not tell Chatter that a download is complete. Chatter then waits 3 seconds after the last data. If the machine gave the size of the file, Chatter compares the file with that size. If the file has fewer bytes than the size, the download shows an error. Try the download again. If the file has more bytes than the size, Chatter gives you the file, and the Chatter log gets a warning. If the machine gave no size, Chatter gives you the file, and the Chatter log gets a warning. If a program looks cut short, download it again.
 
 Chatter opens only one FTP connection to a machine at a time, because many machines accept only one. So Chatter does the file tasks of one machine one after the other: the file list, a download, a send and a delete. A task waits while another task runs, for example while Chatter reads a large file list. A task waits at most 3 minutes. When many tasks wait for one machine, a new task does not wait. In both cases, the task shows the error "The machine is busy with other file tasks". Try again later. Chatter sends at most 2 uploads at the same time, for all machines, and at most 1 upload to each machine. When 2 uploads run, a new upload shows the error "Chatter is busy with other uploads". When an upload to a machine runs, a new upload to that machine shows the error "The machine is busy with other file tasks". When you close the browser during an upload, Chatter completes the upload. Another program that uses FTP on the machine, for example a DNC program, can still block the connection of Chatter.
+
+### See who sent a program
+
+Chatter keeps each version of each program that it sends to a machine. To see the versions, open the **Files** tab of the machine, and click **Upload history**. Then click **Versions** next to a file.
+
+- An Operator and an Admin see who sent each version, for example "Sent by alice".
+- An Admin also sees the address of the computer that sent it, for example "Sent by alice from 192.168.1.20". This helps you find the computer when many people use one login.
+- A Viewer sees the date, the folder and the name of each version. A Viewer does not see who sent it.
+- A version that an older Chatter sent shows "Sent by an unknown user". Older versions of Chatter did not record the user.
+
+A delete is not in the upload history. The [audit log](./logs.md#audit-log) records each delete.
 
 ### Delete a machine
 
@@ -124,9 +142,9 @@ Go to **Settings > Users and roles**, and click **Add user**. Give each person a
 
 | Role | Can do |
 |------|--------|
-| **Viewer** | See the machines and their history. See the names of the files. A Viewer cannot download or read a program, and cannot click **Sync** in the tool table. |
-| **Operator** | All that a Viewer can do. Download and read files. Send files to the machines, and delete files on them. Click **Sync** to read the tool table now. |
-| **Admin** | All that an Operator can do. Add, change, and delete machines. Manage the users and the settings. Update Chatter. |
+| **Viewer** | See the machines and their history. See the names of the files. A Viewer cannot download or read a program, cannot see who sent a program, and cannot click **Sync** in the tool table. |
+| **Operator** | All that a Viewer can do. Download and read files. Send files to the machines, and delete files on them. See who sent each program. Click **Sync** to read the tool table now. |
+| **Admin** | All that an Operator can do. Add, change, and delete machines. See and change the alert rules. Manage the users and the settings. Update Chatter. See the address of the computer that sent each program. |
 
 Give the username and the password to the person. They can change the password on **Settings > Your account**.
 

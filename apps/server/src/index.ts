@@ -42,6 +42,8 @@ import { createLogger } from './logging/logger.js';
 import { ConnectionLog } from './logging/ConnectionLog.js';
 import { startServerLog } from './logging/startServerLog.js';
 import { parseSidecarFlags, startAlertSync, startOutboundNotifications } from './sidecarConfig.js';
+import { writeAudit } from './logging/audit.js';
+import { FlightRecorder, sqliteHeartbeatSettingStore } from './diagnostics/heartbeat/FlightRecorder.js';
 
 const log = createLogger('server');
 
@@ -149,12 +151,21 @@ async function start(): Promise<void> {
     const updateFolder = UpdateFolder.fromEnvironment();
     await updateFolder.removeLeftovers();
     const version = chatterVersion();
+    // The heartbeat: a line of health values each 30 seconds in data/flight, forced to the card, so it survives a power cut.
+    // It starts before the machines connect, and logs how the last run ended.
+    const heartbeat = FlightRecorder.forDataFolder(dataFolder(), {
+      version, store: sqliteHeartbeatSettingStore(settings), environment: process.env,
+      focas: focasThreads, focasCalls: () => focasThreads.callsInFlight(),
+    });
+    await heartbeat.start();
     // The backup and restore of the history of one machine. A backup or a restore that a stop cut off leaves files.
     const historyBackup = new HistoryBackup({
       folder: historyBackupFolder(), history: new VictoriaHistory(VICTORIA_METRICS_URL), statePeriods, alertRules, version,
     });
     if (!sidecar.disableHistory) await historyBackup.removeLeftovers();
     log.info('Chatter started', { version, logLevel: process.env.LOG_LEVEL || 'info' });
+    // The audit log tells each start, so a gap in the lines has a reason
+    writeAudit('Chatter started', { version });
     if (TWILIO_ADDRESS.warning) log.warn(TWILIO_ADDRESS.warning);
     // Asks GitHub once a day for the newest release, while the Admin has the check on (the default)
     const releases = new ReleaseWatcher({ repo: releasesRepo(), store: sqliteCheckSettingStore(settings) });
@@ -163,7 +174,7 @@ async function start(): Promise<void> {
     const updates = new UpdateService(updateFolder, version, releases);
     const app = createApp({
       poller, auth, accounts, history, statePeriods, alerts, alertRules, proxySettings, loginLog: new LoginLog(getDb()), version, updates,
-      notifications, serverLog, connections, historyBackup, sidecar,
+      notifications, serverLog, connections, historyBackup, sidecar, heartbeat,
       historyHealthUrls: sidecar.disableHistory
         ? {}
         : { victoriaMetrics: `${VICTORIA_METRICS_URL}/health`, vmalert: `${VMALERT_URL}/health` },
@@ -211,8 +222,9 @@ async function start(): Promise<void> {
         log.error('Could not end the open machine states', { error });
       }
       await focasStopped;
+      await heartbeat.stop();
       await closeDatabase();
-      await serverLog.file?.close();
+      await serverLog.close();
       server.close(() => process.exit(0));
       // The live event streams stay open until they are closed
       server.closeAllConnections();

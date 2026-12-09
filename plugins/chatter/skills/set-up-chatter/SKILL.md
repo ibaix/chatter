@@ -24,17 +24,18 @@ Make sure that Chatter does not run already on this computer: `docker ps` must n
 2. Find the processor: `uname -m` (`x86_64` is `amd64`, `arm64` or `aarch64` is `arm64`), or `$env:PROCESSOR_ARCHITECTURE` in PowerShell.
 3. Download the Docker package `chatter-<version>-docker-<amd64 or arm64>.zip` of the newest release from https://github.com/toolpath/chatter/releases/latest, and unzip it.
 4. In its `chatter` folder, run `docker load -i images.tar`, then `docker compose up -d`. Keep the folder name `chatter`: Docker uses it to find the data.
+5. Chatter uses port 80. If the output of `docker compose up -d` shows that port 80 is not available (`address already in use`, `port is already allocated`, `ports are not available` or `cannot expose privileged port 80`, for example because of IIS, a web server or rootless Docker), put the line `CHATTER_WEB_PORT=8080` in a file `.env` in the `chatter` folder, and run `docker compose up -d` again. Then the address ends with `:8080` (https://toolpath.github.io/chatter/guide/update#port-80-is-in-use).
 
 **On a Raspberry Pi:** the user flashes the card with Raspberry Pi Imager and `chatter-imager.json` from the newest release. Guide them through each step of the docs page, and stress these:
 - Pick the OS **Chatter (Raspberry Pi OS Lite, 32-bit)**, not **Use custom**.
 - Set the hostname, a user and password, the WiFi (if there is no network cable), and SSH in **Customisation**.
 - The first start takes about 10 minutes.
 
-Done when `curl -s http://<address>:3001/api/health` gives `{ status, uptime, version }`. The address is `localhost` on the same computer, or `chatter.local` (the hostname) for a Pi.
+Done when `curl -s http://<address>/api/health` gives `{ status, uptime, version }`. The address is `localhost` on the same computer, or `chatter.local` (the hostname) for a Pi.
 
 ## 3. Make the first Admin at once
 
-The user opens `http://<address>:3001` and makes the first account, which is the Admin. Until then, anyone on the network can make the Admin, so do this at once. The user types this password in the browser, not in the chat.
+The user opens `http://<address>` and makes the first account, which is the Admin. Until then, anyone on the network can make the Admin, so do this at once. The user types this password in the browser, not in the chat.
 
 ## 4. Add the machines
 
@@ -58,6 +59,6 @@ In **Settings > Users and roles**, the Admin adds one account for each person, w
 ## Done
 
 Tell the user:
-- The address to open Chatter from other computers: `http://<IP address or hostname>:3001`.
+- The address to open Chatter from other computers: `http://<IP address or hostname>`.
 - Keep Chatter on the shop network only. Do not open it to the internet (https://toolpath.github.io/chatter/security).
 - The starter alert rules are on, and the `alert-query` skill can add more.

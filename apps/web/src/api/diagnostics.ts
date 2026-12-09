@@ -49,6 +49,23 @@ export async function setDebug(on: boolean): Promise<DebugState> {
   return jsonOrThrow(await api.logs.debug.$put({ json: { on } }), 'Could not change the log level');
 }
 
+/** The heartbeat: a line of health values each 30 seconds (or each 2 seconds in the detailed mode) in a file */
+export type HeartbeatState = InferResponseType<typeof api.heartbeat.$get, 200>;
+
+export async function fetchHeartbeat(): Promise<HeartbeatState> {
+  return jsonOrThrow(await api.heartbeat.$get(), 'Could not load the heartbeat');
+}
+
+/** Turn the detailed heartbeat on or off. It stays after a restart. */
+export async function setHeartbeatDetailed(detailed: boolean): Promise<HeartbeatState> {
+  return jsonOrThrow(await api.heartbeat.$put({ json: { detailed } }), 'Could not change the heartbeat');
+}
+
+/** The address of the heartbeat download, as a text file */
+export function heartbeatDownloadUrl(): string {
+  return api.heartbeat.download.$url().pathname;
+}
+
 export interface LogFilter {
   level?: 'debug' | 'info' | 'warn' | 'error';
   machine?: string;

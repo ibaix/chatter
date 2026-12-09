@@ -1,6 +1,8 @@
 # Chatter: the server and the web app in one container, plus the machine history database.
 # Start everything:  docker compose up -d
-# Then open http://localhost:3001 (or http://<this computer's IP>:3001 from another computer)
+# Then open http://localhost (or http://<this computer's IP> from another computer). Chatter uses port 80.
+# Port 80 is not available (another program uses it, or rootless Docker)? Then Chatter does not start: put
+# CHATTER_WEB_PORT=8080 in ".env" (see the ports below).
 # To build the image from this folder instead of downloading it, see docker-compose.build.yml.
 
 # Docker keeps what each container writes (see it with "docker logs chatterbox").
@@ -12,6 +14,14 @@ x-logging: &logging
     max-size: "10m"
     max-file: "3"
 
+# Each container gets only the rights that it uses (see docs/security.md, "Container rights"):
+# - cap_drop ALL: no container needs a Linux capability. They open only ports above 1024. Each one writes only
+#   files that it owns. VictoriaMetrics runs as root and made each file in its volume, so it can still use an old volume.
+#   vmalert runs as root, but without capabilities it reads ./vmalert only if all users can read it. If vmalert
+#   restarts again and again, run "chmod a+rX vmalert" and "chmod a+r vmalert/rules.yml" in this folder.
+# - no-new-privileges: a program in the container cannot get more rights from a setuid file or a file capability.
+# - pids_limit: the most processes and threads. It stops a program in the container from using up those of the computer.
+
 services:
   chatterbox:
     # The image is published for Intel/AMD (linux/amd64), 64-bit ARM (linux/arm64), and 32-bit ARM (linux/arm/v7).
@@ -22,8 +32,22 @@ services:
     # platform: linux/amd64    # Mac with Apple silicon (runs slower, because the Mac emulates an Intel processor)
     # platform: linux/arm/v7   # 64-bit Raspberry Pi OS (not tested on a real Pi yet)
     container_name: chatterbox
+    # To open Chatter on one IP address of this computer only, put a line in the file ".env" next to this file,
+    # for example CHATTER_BIND_ADDRESS=192.168.10.5 (see docs/security.md). Use an IP address, not a name such as
+    # localhost. The Docker package has no ".env", so an update does not replace your ".env".
+    # With no CHATTER_BIND_ADDRESS, these are "3001:3001" and "80:3001": Docker opens ports 3001 and 80 on all IPv4 and
+    # IPv6 addresses. Both ports go to port 3001 in the container, and both use the same host address.
+    # On the Pi card, set it only to 127.0.0.1 (for a reverse proxy on the Pi): the update helper checks Chatter at
+    # 127.0.0.1:3001.
     ports:
-      - "3001:3001"
+      # Port 3001: the update helper of the Pi card checks Chatter here, and older bookmarks and proxies use it.
+      # Do not remove it.
+      - "${CHATTER_BIND_ADDRESS:-}${CHATTER_BIND_ADDRESS:+:}3001:3001"
+      # The web port: http://localhost or http://chatter.local, with no port. If port 80 is not available (a web
+      # server, IIS, or a reverse proxy on this computer uses it), put a line in ".env", for example
+      # CHATTER_WEB_PORT=8080.
+      # Use a free port. Do not use 3001: the line above already publishes it, so Chatter gets no second web port.
+      - "${CHATTER_BIND_ADDRESS:-}${CHATTER_BIND_ADDRESS:+:}${CHATTER_WEB_PORT:-80}:3001"
     # Only behind a reverse proxy (for HTTPS): the address of the proxy. See docs/guide/https.md.
     # Settings > HTTPS and proxy can set it too. When TRUST_PROXY is set here, it wins, and Settings cannot change it.
     environment:
@@ -43,12 +67,19 @@ services:
       # The vmalert file made from the alert rules. The rules themselves are saved in chatterbox-data.
       - chatter-alert-rules:/app/alert-rules
     networks:
-      # For the browsers and the machines: port 3001 and the shop network
+      # For the browsers and the machines: ports 80 and 3001, and the shop network
       - default
       # For VictoriaMetrics and vmalert
       - history
     restart: unless-stopped
     logging: *logging
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Chatter (Node.js) uses about 15 threads, plus at least one thread for each FANUC machine (FOCAS runs in its own thread).
+    # The FOCAS library can start more threads. The health check and "docker compose exec" start some more processes.
+    pids_limit: 256
 
   # The machine history database (a time series database: it keeps numbers with a time).
   # It has no login, so its port is not published. It is only on the internal network "history",
@@ -74,6 +105,14 @@ services:
       - history
     restart: unless-stopped
     logging: *logging
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # VictoriaMetrics (Go) uses some threads for each processor, and more while it reads the disk.
+    # The limit is high, so that a computer with many processors is not near it. On a computer with more than
+    # about 100 processors, VictoriaMetrics can come near it.
+    pids_limit: 512
 
   # Runs the rules every 15 seconds: it saves averages (vmalert/rules.yml) and sends the alerts
   # of the Alert rules tab to ChatterBox. It has no login, so its port is not published.
@@ -110,9 +149,15 @@ services:
       - history
     restart: unless-stopped
     logging: *logging
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # vmalert (Go) uses some threads for each processor.
+    pids_limit: 256
 
 networks:
-  # Docker Compose makes "default" by itself. ChatterBox uses it for port 3001 and to reach the machines.
+  # Docker Compose makes "default" by itself. ChatterBox uses it for ports 80 and 3001 and to reach the machines.
   # "history" is internal: no other computer on the network can reach the containers on it,
   # and these containers cannot connect to the shop network or to the internet.
   history:

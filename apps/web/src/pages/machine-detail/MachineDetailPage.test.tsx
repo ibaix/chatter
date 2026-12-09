@@ -123,7 +123,7 @@ describe('MachineDetailPage', () => {
     vi.mocked(fetchFileBytes).mockReset().mockReturnValue(new Promise(() => {}));
     vi.mocked(fetchUploadFiles).mockReset().mockResolvedValue([]);
     vi.mocked(fetchUploadEvents).mockReset().mockResolvedValue([
-      { id: 21, uploaded_at: '2026-11-19T10:00:00.000Z', remote_path: '/', target_name: null },
+      { id: 21, uploaded_at: '2026-11-19T10:00:00.000Z', remote_path: '/', target_name: null, action: 'sent' },
     ]);
     vi.mocked(fetchUploadEvent).mockReset().mockReturnValue(new Promise(() => {}));
     vi.mocked(uploadMachineFiles).mockReset().mockResolvedValue({ ok: true, result: { success: [{ filename: 'O1000.nc' }] } });
@@ -492,6 +492,23 @@ describe('MachineDetailPage', () => {
       await waitFor(() => expect(fetchUploadEvent).toHaveBeenCalledTimes(count));
     });
 
+    it.each([
+      ['an admin', 'admin' as Role, { uploaded_by: 'alice', address: '192.168.1.20' }, ['Sent by alice from 192.168.1.20']],
+      ['an operator', 'operator' as Role, { uploaded_by: 'alice' }, ['Sent by alice']],
+      ['a viewer', 'viewer' as Role, {}, []],
+    ])('shows %s who sent each version, as the server sends it for the role', async (_who, role, sender, lines) => {
+      vi.mocked(fetchUploadFiles).mockResolvedValue(SENT_FILES);
+      vi.mocked(fetchUploadEvents).mockResolvedValue([
+        { id: 21, uploaded_at: '2026-11-19T10:00:00.000Z', remote_path: '/', target_name: null, action: 'sent', ...sender },
+      ]);
+      renderPage({ role, address: '/machine/m1?tab=files' });
+      fireEvent.click(await within(viewSwitch()).findByRole('button', { name: 'Upload history 2' }));
+      fireEvent.click(within(screen.getByRole('cell', { name: 'O2000.nc' }).closest('tr') as HTMLElement).getByRole('button', { name: 'Versions' }));
+
+      const versions = await screen.findByRole('list', { name: 'Versions of O2000.nc' });
+      expect(within(versions).queryAllByText(/^Sent by/).map(line => line.textContent)).toEqual(lines);
+    });
+
     it('shows the versions to a viewer as plain items, and says why there is no text', async () => {
       vi.mocked(fetchUploadFiles).mockResolvedValue(SENT_FILES);
       renderPage({ role: 'viewer', address: '/machine/m1?tab=files' });
@@ -518,7 +535,7 @@ describe('MachineDetailPage', () => {
     it('shows the text of the picked version to an operator, with Send this version again', async () => {
       vi.mocked(fetchUploadFiles).mockResolvedValue(SENT_FILES);
       vi.mocked(fetchUploadEvent).mockResolvedValue({
-        id: 21, uploaded_at: '2026-11-19T10:00:00.000Z', remote_path: '/', target_name: null, file_name: 'O2000.nc', file_content: 'G00 X0',
+        id: 21, uploaded_at: '2026-11-19T10:00:00.000Z', remote_path: '/', target_name: null, action: 'sent', file_name: 'O2000.nc', file_content: 'G00 X0',
       });
       renderPage({ role: 'operator', address: '/machine/m1?tab=files' });
       fireEvent.click(await within(viewSwitch()).findByRole('button', { name: 'Upload history 2' }));
@@ -674,6 +691,7 @@ describe('MachineDetailPage', () => {
       expect(within(machineSection).getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
       const rulesSection = screen.getByRole('region', { name: 'Alert rules' });
       expect(await within(rulesSection).findByText(/Click a word in a rule to change it/)).toBeInTheDocument();
+      expect(fetchAlertRules).toHaveBeenCalledWith('m1');
       const panel = screen.getByRole('tabpanel', { name: 'Settings' });
       expect(within(panel).getAllByRole('region').map(region => region.id).filter(Boolean)).toEqual([
         machineSection.id, SETTINGS_SECTION_IDS.connection, rulesSection.id, SETTINGS_SECTION_IDS.advanced, SETTINGS_SECTION_IDS.deleteMachine,
@@ -701,30 +719,32 @@ describe('MachineDetailPage', () => {
       expect(screen.queryByRole('button', { name: 'Back up history' })).not.toBeInTheDocument();
     });
 
-    it('shows a viewer only the alert rules, and they cannot change them', async () => {
-      renderPage({ role: 'viewer' });
+    // The alert rules are settings. The server gives them only to a role with manage-machines (decision D4).
+    it.each(['operator', 'viewer'] as const)('does not load the alert rules for %s, and shows only the connection, with no error', role => {
+      renderPage({ role });
 
       fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
 
-      const rulesSection = screen.getByRole('region', { name: 'Alert rules' });
-      expect(await within(rulesSection).findByText(/Only an admin can change them/)).toBeInTheDocument();
-      expect(screen.queryByRole('region', { name: 'Machine' })).not.toBeInTheDocument();
+      const panel = screen.getByRole('tabpanel', { name: 'Settings' });
+      expect(within(panel).getAllByRole('region').map(region => region.id)).toEqual([SETTINGS_SECTION_IDS.connection]);
+      expect(within(panel).queryByText(/alert rules/i)).not.toBeInTheDocument();
+      expect(fetchAlertRules).not.toHaveBeenCalled();
       expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('navigation', { name: 'Settings sections' })).not.toBeInTheDocument();
     });
 
-    it('shows an operator only the alert rules, and they cannot change them', async () => {
-      vi.mocked(fetchAlertRules).mockResolvedValue([OFFLINE_RULE]);
-      renderPage({ role: 'operator' });
+    it('shows no rules of the old machine when the user goes to another machine', async () => {
+      vi.mocked(fetchAlertRules).mockImplementation(id => (id === 'm1' ? Promise.resolve([OFFLINE_RULE]) : new Promise(() => {})));
+      renderPage({
+        address: '/machine/m1?tab=settings',
+        machines: [testMachine({ id: 'm1', name: 'Mill 1' }), testMachine({ id: 'm2', name: 'Mill 2' })],
+      });
+      expect(await screen.findByRole('switch', { name: 'Not connected' })).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+      go('/machine/m2?tab=settings');
 
-      const rulesSection = screen.getByRole('region', { name: 'Alert rules' });
-      expect(await within(rulesSection).findByText(/Only an admin can change them/)).toBeInTheDocument();
-      expect(screen.queryByRole('region', { name: 'Machine' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Add rule/ })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Copy rules to other machines' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('navigation', { name: 'Settings sections' })).not.toBeInTheDocument();
+      expect(screen.getByText('Loading the alert rules…')).toBeInTheDocument();
+      expect(screen.queryByRole('switch', { name: 'Not connected' })).not.toBeInTheDocument();
+      expect(fetchAlertRules).toHaveBeenLastCalledWith('m2');
     });
   });
 
@@ -830,6 +850,28 @@ describe('MachineDetailPage', () => {
     afterEach(() => {
       delete (Element.prototype as Partial<Element>).scrollIntoView;
     });
+
+    it.each(['operator', 'viewer'] as const)('is not there for %s, who cannot read the rules', async role => {
+      renderPage({ role });
+
+      const alerts = screen.getByRole('region', { name: 'Alerts' });
+      expect(await within(alerts).findByText(/No alerts in the last 7 days/)).toBeInTheDocument();
+      expect(within(alerts).queryByRole('link')).not.toBeInTheDocument();
+      expect(within(alerts).queryByText(/Alert rules/)).not.toBeInTheDocument();
+    });
+
+    // Older links and bookmarks can open the rules as an Operator or a Viewer. The page then shows the connection.
+    it.each(['operator', 'viewer'] as const)('opens Settings with no error for %s, from an old link to the rules', role => {
+      renderPage({ role, address: '/machine/m1?tab=settings#settings-alert-rules' });
+
+      expect(screen.getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true');
+      const panel = screen.getByRole('tabpanel', { name: 'Settings' });
+      expect(within(panel).getAllByRole('region').map(region => region.id)).toEqual([SETTINGS_SECTION_IDS.connection]);
+      expect(scrolledTo).toEqual([]);
+      expect(fetchAlertRules).not.toHaveBeenCalled();
+    });
+
+    // These tests of an Admin also check that the link is there for an Admin. Keep them.
 
     it('opens Settings at the alert rules', async () => {
       renderPage();
@@ -989,6 +1031,24 @@ describe('MachineDetailPage', () => {
         vi.useRealTimers();
         vi.restoreAllMocks();
       }
+    });
+  });
+
+  describe('a Siemens control', () => {
+    it('shows a Viewer the changed certificate and the security warning above the tabs, with no button', () => {
+      const machine = testMachine({
+        type: 'siemens', opcuaPort: 4840, opcuaSecurity: 'none', opcuaUser: 'OpcUaClient', connected: false,
+        opcuaCertificateChanged: { presentedThumbprint: 'ab'.repeat(32), presentedSha1Thumbprint: 'cd'.repeat(20) },
+        opcuaSecurityWarning: 'Security is None.',
+      } as never);
+      renderPage({ role: 'viewer', machine });
+
+      const banner = screen.getByRole('alert', { name: 'Certificate changed' });
+      expect(within(banner).getByText('AB:'.repeat(32).slice(0, -1))).toBeInTheDocument();
+      expect(within(banner).queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.getByRole('status', { name: 'Security warning' })).toHaveTextContent('Security is None.');
+      const tablist = screen.getByRole('tablist', { name: 'Machine sections' });
+      expect(banner.compareDocumentPosition(tablist)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     });
   });
 });
