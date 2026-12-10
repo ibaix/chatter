@@ -51,6 +51,7 @@ import { INSTANCE_ID } from './diagnostics/instance.js';
 import { HistoryBackup } from './history-backup/HistoryBackup.js';
 import { VictoriaHistory } from './history-backup/victoriaHistory.js';
 import { historyBackupRoutes } from './routes/historyBackup.js';
+import { SIDECAR_OFF, type SidecarFlags } from './sidecarConfig.js';
 import { FlightRecorder } from './diagnostics/heartbeat/FlightRecorder.js';
 import { heartbeatRoutes } from './routes/heartbeat.js';
 
@@ -92,6 +93,8 @@ export interface AppParts {
   historyHealthUrls?: Record<string, string>;
   /** The backup and restore of the history of one machine. Without it, the files go to data/history-backup. */
   historyBackup?: HistoryBackup;
+  /** Aginte sidecar limits. Without them, update checks and notification sends stay on. */
+  sidecar?: SidecarFlags;
   /** The heartbeat of Chatter and of the computer, in data/flight. Without it, Chatter writes no heartbeat. */
   heartbeat?: FlightRecorder;
 }
@@ -119,6 +122,7 @@ export function createApp({
     // Read at the first backup, from DATABASE_PATH
     folder: historyBackupFolder, history: new VictoriaHistory(DEFAULT_VICTORIA_METRICS_URL), statePeriods, alertRules, version,
   }),
+  sidecar = SIDECAR_OFF,
   ...diagnostics
 }: AppParts) {
   const loginGuard = { auth, limiter: new LoginLimiter(Date.now, username => usernameForLog(auth, username)), loginLog, proxySettings };
@@ -138,17 +142,17 @@ export function createApp({
     .route('/', uploadHistoryRoutes())
     .route('/', historyRoutes(poller, history, statePeriods))
     .route('/', reportRoutes(poller, history, statePeriods))
-    .route('/', historyBackupRoutes(poller, historyBackup))
+    .route('/', historyBackupRoutes(poller, historyBackup, { blockHistory: sidecar.disableHistory }))
     .route('/', alertRoutes(alerts))
-    .route('/', alertRuleRoutes(poller, alertRules))
+    .route('/', alertRuleRoutes(poller, alertRules, { blockHistory: sidecar.disableHistory }))
     .route('/', machineEventRoutes(new MachineChangeFeed(poller), c => loginOf(c, auth), c => isStillLoggedIn(c, auth)))
     .route('/', proxySettingsRoutes(proxySettings))
     .route('/', loginSettingsRoutes(loginGuard))
     .route('/', userSettingsRoutes(accounts))
     .route('/', focasLibraryRoutes(focasLibrary))
-    .route('/', updateRoutes(updates))
-    .route('/', notificationRoutes(notifications))
-    .route('/', diagnosticRoutes({ poller, updates, version, notifications }, diagnostics));
+    .route('/', updateRoutes(updates, { blockOutbound: sidecar.disableUpdateCheck }))
+    .route('/', notificationRoutes(notifications, { blockOutbound: sidecar.disableHistory }))
+    .route('/', diagnosticRoutes({ poller, updates, version, notifications, sidecar }, diagnostics));
 
   // No CORS headers: only pages from this server can call the API from a browser
   // The security headers also go on the web app routes that index.ts adds after these
@@ -172,9 +176,14 @@ const noStore = createMiddleware(async (c, next) => {
 
 /** Settings > Diagnostics and the health of the machines: the log, the restarts, the connection test */
 function diagnosticRoutes(
-  { poller, updates, version, notifications }: { poller: HardwarePoller; updates: UpdateService; version: string; notifications: Notifications },
+  { poller, updates, version, notifications, sidecar }: {
+    poller: HardwarePoller; updates: UpdateService; version: string; notifications: Notifications; sidecar: SidecarFlags;
+  },
   {
-    serverLog = new ServerLog(), connections = new ConnectionLog(), system = {}, historyHealthUrls = DEFAULT_HISTORY_HEALTH_URLS,
+    serverLog = new ServerLog(),
+    connections = new ConnectionLog(),
+    system = {},
+    historyHealthUrls = sidecar.disableHistory ? {} : DEFAULT_HISTORY_HEALTH_URLS,
     heartbeat = FlightRecorder.off(),
   }: Pick<AppParts, 'serverLog' | 'connections' | 'system' | 'historyHealthUrls' | 'heartbeat'>,
 ) {

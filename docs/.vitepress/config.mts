@@ -43,6 +43,7 @@ export default defineConfig({
         text: 'Guide',
         items: [
           { text: 'Get started', link: '/guide/get-started' },
+          { text: 'Aginte sidecar', link: '/guide/aginte-sidecar' },
           { text: 'AI agent skills', link: '/guide/ai-agents' },
           { text: 'FANUC machines', link: '/guide/fanuc' },
           { text: 'Siemens machines', link: '/guide/siemens' },

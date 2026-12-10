@@ -36,6 +36,7 @@ interface ComposeService {
   security_opt?: string[];
   user?: string;
   volumes?: (string | { source?: string })[];
+  environment?: Record<string, string | number>;
 }
 interface ComposeFile {
   name?: string;
@@ -48,9 +49,10 @@ const parseCompose = (text: string) => parse(text, { merge: true }) as ComposeFi
 const compose = (path: string) => parseCompose(read(path));
 // Docker Compose also reads compose.yaml and compose.override.yml.
 const composeFiles = trackedFiles().filter(file => /(^|\/)(docker-)?compose[^/]*\.ya?ml$/.test(file));
-// The files that Docker Compose merges with docker-compose.yml. docker-compose.dev.yml is a different project
-// (chatter-dev), so it is not in this list.
-const mergedFiles = composeFiles.filter(file => !['docker-compose.yml', 'docker-compose.dev.yml'].includes(file));
+// The files that Docker Compose merges with docker-compose.yml. docker-compose.dev.yml (chatter-dev)
+// and docker-compose.aginte-sidecar.yml (the headless Aginte profile) are different projects, so they are not in this list.
+const mergedFiles = composeFiles.filter(file =>
+  !['docker-compose.yml', 'docker-compose.dev.yml', 'docker-compose.aginte-sidecar.yml'].includes(file));
 
 describe('FANUC files', () => {
   it('are not in git, because the FOCAS2 library belongs to FANUC', () => {
@@ -131,6 +133,7 @@ describe('closed ports', () => {
   it('finds the compose files', () => {
     // A new compose file makes this test fail. Then add it here, and to mergedFiles if Docker Compose merges it.
     expect([...composeFiles].sort()).toEqual([
+      'docker-compose.aginte-sidecar.yml',
       'docker-compose.build.yml',
       'docker-compose.dev.yml',
       'docker-compose.yml',
@@ -402,6 +405,41 @@ describe('container privileges', () => {
   it('finds a Docker socket in the long volume syntax', () => {
     const text = 'services:\n  chatterbox:\n    volumes:\n      - type: bind\n        source: /var/run/docker.sock\n        target: /s\n';
     expect(volumeSources(parseCompose(text))).toEqual(['/var/run/docker.sock']);
+  });
+});
+
+describe('Aginte sidecar', () => {
+  // docker-compose.aginte-sidecar.yml is its own project. It does not merge with docker-compose.yml,
+  // so it must set its own ports and its own container limits.
+  const file = 'docker-compose.aginte-sidecar.yml';
+  const sidecar = compose(file).services.chatterbox;
+
+  it('stays out of the files that Docker Compose merges with docker-compose.yml', () => {
+    expect(mergedFiles).not.toContain(file);
+  });
+
+  it('publishes only 127.0.0.1:3001, with no VictoriaMetrics and no vmalert', () => {
+    expect(sidecar.ports).toEqual(['127.0.0.1:3001:3001']);
+    expect(compose(file).services.victoriametrics).toBeUndefined();
+    expect(compose(file).services.vmalert).toBeUndefined();
+    expect(sidecar.volumes).toContain('aginte-chatter-data:/app/data');
+    expect(sidecar.volumes).not.toContain('chatterbox-data:/app/data');
+  });
+
+  it('turns off the web UI, the machine history, and the GitHub update check', () => {
+    expect(sidecar.environment).toMatchObject({
+      WEB_DIR: '',
+      CHATTER_DISABLE_WEB_UI: '1',
+      CHATTER_DISABLE_HISTORY: '1',
+      CHATTER_DISABLE_UPDATE_CHECK: '1',
+    });
+  });
+
+  it('drops all capabilities and limits processes', () => {
+    expect(sidecar.cap_drop).toEqual(['ALL']);
+    expect(sidecar.security_opt).toEqual(['no-new-privileges:true']);
+    expect(sidecar.pids_limit).toBe(256);
+    expect(sidecar).not.toHaveProperty('user');
   });
 });
 

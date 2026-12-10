@@ -41,6 +41,7 @@ import { ReleaseWatcher, releasesRepo, sqliteCheckSettingStore } from './updates
 import { createLogger } from './logging/logger.js';
 import { ConnectionLog } from './logging/ConnectionLog.js';
 import { startServerLog } from './logging/startServerLog.js';
+import { parseSidecarFlags, startAlertSync, startOutboundNotifications } from './sidecarConfig.js';
 import { writeAudit } from './logging/audit.js';
 import { FlightRecorder, sqliteHeartbeatSettingStore } from './diagnostics/heartbeat/FlightRecorder.js';
 
@@ -74,6 +75,8 @@ const VMALERT_URL = process.env.VMALERT_URL || 'http://localhost:8880';
 const { serverLog } = startServerLog(dataFolder());
 
 async function start(): Promise<void> {
+  // The Aginte sidecar sets these. With them unset, startup stays the same.
+  const sidecar = parseSidecarFlags(process.env);
   try {
     await initDatabase();
 
@@ -84,11 +87,16 @@ async function start(): Promise<void> {
     const poller = new HardwarePoller(getDb());
     await poller.loadFromDatabase();
 
-    // The machine values over time (for the charts)
-    const metrics = new MetricsWriter({ url: VICTORIA_METRICS_URL });
-    poller.addRecorder(metrics);
-    metrics.start();
-    log.info('Machine history saved in VictoriaMetrics', { url: VICTORIA_METRICS_URL });
+    // The machine values over time (for the charts). The sidecar skips this and vmalert.
+    let metrics: MetricsWriter | undefined;
+    if (sidecar.disableHistory) {
+      log.info('History and vmalert disabled by CHATTER_DISABLE_HISTORY');
+    } else {
+      metrics = new MetricsWriter({ url: VICTORIA_METRICS_URL });
+      poller.addRecorder(metrics);
+      metrics.start();
+      log.info('Machine history saved in VictoriaMetrics', { url: VICTORIA_METRICS_URL });
+    }
     // One log line when a machine connects, goes offline, comes back, or reports a new problem
     const connections = new ConnectionLog(undefined, undefined, id => poller.isConnecting(id));
     poller.addRecorder(connections);
@@ -105,10 +113,15 @@ async function start(): Promise<void> {
       db: getDb(), settingsTable: settings, machineName: machineId => poller.getMachine(machineId)?.name ?? null,
     });
     poller.addRemovalListener(notifications);
-    notifications.start();
+    // A chatter.db from an earlier start can still hold queued messages. The sender stays stopped, so it never polls them.
+    if (!startOutboundNotifications(notifications, sidecar)) {
+      log.info('Outbound notifications disabled by CHATTER_DISABLE_HISTORY');
+    }
     // vmalert does not send again a resolve that Chatter could not get, for example during a restart
     const alertSync = new VmalertAlertSync({ url: VMALERT_URL, store: alerts, afterSync: () => notifications.findAlertChanges() });
-    alertSync.start();
+    if (!startAlertSync(alertSync, sidecar)) {
+      log.info('vmalert alert sync disabled by CHATTER_DISABLE_HISTORY');
+    }
     // The alert rules of each machine. Chatter writes them to a file that vmalert reads.
     const alertRules = new AlertRuleService({
       store: new AlertRuleStore(getDb()),
@@ -117,11 +130,14 @@ async function start(): Promise<void> {
       queries: new VictoriaQueryChecker({ url: VICTORIA_METRICS_URL }),
     });
     await alertRules.addStarterRulesOnFirstStart(poller.getMachines().map(machine => machine.id));
-    poller.addAddListener(alertRules);
-    poller.addRemovalListener(alertRules);
-    // At each start, so the file matches the saved rules, also after an update
-    void alertRules.publish();
-    log.info('Alert rules written', { folder: ALERT_RULES_DIR, vmalert: VMALERT_URL });
+    // At each start, so the file matches the saved rules, also after an update.
+    // The sidecar skips the listeners too: a new machine would ask them to call vmalert.
+    if (!sidecar.disableHistory) {
+      poller.addAddListener(alertRules);
+      poller.addRemovalListener(alertRules);
+      void alertRules.publish();
+      log.info('Alert rules written', { folder: ALERT_RULES_DIR, vmalert: VMALERT_URL });
+    }
 
     const users = new UserStore(getDb());
     const sessions = new SessionStore(getDb());
@@ -146,21 +162,25 @@ async function start(): Promise<void> {
     const historyBackup = new HistoryBackup({
       folder: historyBackupFolder(), history: new VictoriaHistory(VICTORIA_METRICS_URL), statePeriods, alertRules, version,
     });
-    await historyBackup.removeLeftovers();
+    if (!sidecar.disableHistory) await historyBackup.removeLeftovers();
     log.info('Chatter started', { version, logLevel: process.env.LOG_LEVEL || 'info' });
     // The audit log tells each start, so a gap in the lines has a reason
     writeAudit('Chatter started', { version });
     if (TWILIO_ADDRESS.warning) log.warn(TWILIO_ADDRESS.warning);
     // Asks GitHub once a day for the newest release, while the Admin has the check on (the default)
     const releases = new ReleaseWatcher({ repo: releasesRepo(), store: sqliteCheckSettingStore(settings) });
-    releases.start();
+    if (sidecar.disableUpdateCheck) log.info('GitHub update check disabled by CHATTER_DISABLE_UPDATE_CHECK');
+    else releases.start();
     const updates = new UpdateService(updateFolder, version, releases);
     const app = createApp({
       poller, auth, accounts, history, statePeriods, alerts, alertRules, proxySettings, loginLog: new LoginLog(getDb()), version, updates,
-      notifications, serverLog, connections, historyBackup, heartbeat,
-      historyHealthUrls: { victoriaMetrics: `${VICTORIA_METRICS_URL}/health`, vmalert: `${VMALERT_URL}/health` },
+      notifications, serverLog, connections, historyBackup, sidecar, heartbeat,
+      historyHealthUrls: sidecar.disableHistory
+        ? {}
+        : { victoriaMetrics: `${VICTORIA_METRICS_URL}/health`, vmalert: `${VMALERT_URL}/health` },
     });
-    if (WEB_DIR) app.route('/', webAppRoutes(WEB_DIR));
+    if (WEB_DIR && !sidecar.disableWebUi) app.route('/', webAppRoutes(WEB_DIR));
+    if (sidecar.disableWebUi) log.info('Web UI disabled by CHATTER_DISABLE_WEB_UI (headless protocol gateway mode)');
     // A large upload gets a long time limit. Each other request gets a short one.
     const server = startWebServer(app, PORT, {
       onListening: () => {
@@ -168,29 +188,34 @@ async function start(): Promise<void> {
         poller.start();
       },
     });
-    const receiver = alertReceiverApp(alerts, {
-      isKnownMachine: machineId => poller.getMachine(machineId) !== null,
-      afterSave: () => notifications.findAlertChanges(),
-    });
-    const alertServer = serve({ fetch: receiver.fetch, port: ALERT_PORT, hostname: ALERT_HOST }, () => {
-      log.info('Alerts from vmalert received', { url: `http://${ALERT_HOST}:${ALERT_PORT}/api/v2/alerts` });
-    }) as Server;
-    // Without this, a port that is in use stops the whole server
-    alertServer.on('error', error => {
-      log.error('Could not listen for alerts. Chatter runs, but it gets no alerts', { host: ALERT_HOST, port: ALERT_PORT, error });
-    });
+    let alertServer: Server | undefined;
+    if (!sidecar.disableHistory) {
+      const receiver = alertReceiverApp(alerts, {
+        isKnownMachine: machineId => poller.getMachine(machineId) !== null,
+        afterSave: () => notifications.findAlertChanges(),
+      });
+      alertServer = serve({ fetch: receiver.fetch, port: ALERT_PORT, hostname: ALERT_HOST }, () => {
+        log.info('Alerts from vmalert received', { url: `http://${ALERT_HOST}:${ALERT_PORT}/api/v2/alerts` });
+      }) as Server;
+      // Without this, a port that is in use stops the whole server
+      alertServer.on('error', error => {
+        log.error('Could not listen for alerts. Chatter runs, but it gets no alerts', { host: ALERT_HOST, port: ALERT_PORT, error });
+      });
+    }
 
     const shutDown = async () => {
       log.info('Shutting down');
       poller.stop();
       // After poller.stop(), so the disconnects it sent end first. It takes at most a few seconds.
       const focasStopped = focasThreads.shutDown();
-      releases.stop();
-      alertSync.stop();
-      alertServer.close();
-      alertServer.closeAllConnections();
+      if (!sidecar.disableUpdateCheck) releases.stop();
+      if (!sidecar.disableHistory) alertSync.stop();
+      if (alertServer) {
+        alertServer.close();
+        alertServer.closeAllConnections();
+      }
       await notifications.stop();
-      await metrics.stop();
+      if (metrics) await metrics.stop();
       try {
         stateRecorder.stop();
       } catch (error) {
